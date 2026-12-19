@@ -2,7 +2,7 @@
 
 Mirror an organization's public LinkedIn posts into WordPress drafts using a lightweight Make scenario and a self-hosted Python importer. Make uses its existing LinkedIn connection to fetch post and image metadata. The importer downloads the images directly, converts content into Gutenberg blocks and creates the drafts using local WP-CLI.
 
-This project is in development. Its transformations, queue and bridge contract are tested locally. A first Linux deployment and live Make batch completed single-image and text-only drafts, including linked WordPress media, resolved short links, and organization mentions. Repeating the same batch was deduplicated without a second image lookup. Live multi-image, watch-trigger backfill and recovery tests remain pending.
+This project is in development. Its transformations, queue and bridge contract are tested locally. A Linux deployment has imported text-only, single-image and three-image WordPress drafts, including linked media, resolved short links and organization mentions. Two consecutive five-post polling batches completed successfully, including filtering reshares. A deliberately interrupted three-image acquisition was completed by the independent recovery scenario. Replaying a completed batch did not create duplicates or request images again.
 
 ## Architecture
 
@@ -18,7 +18,7 @@ flowchart LR
 
 The Python worker holds a local lock, retries unfinished jobs and reuses WordPress attachments by source identity. The queue retains completed post URNs and their WordPress IDs while removing the temporary commentary, image references and signed links after a successful import. Repeat deliveries therefore do not create another draft. Existing WordPress posts with a matching LinkedIn source link or slug are also recognized.
 
-The generated Make acquisition scenario polls up to 20 posts per run, makes one batch lookup for their full metadata, and requests image metadata only for images the importer needs. It uses no CustomJS or AI modules. A separate recovery scenario can request fresh URLs for pending jobs even when the polling trigger has no new posts. Make credits depend on batch size, number of image batches and actual connector behavior. The aim is to fit the free Make plan, including during backfill.
+The generated Make acquisition scenario polls up to 20 posts per run, makes one batch lookup for their full metadata, and requests image metadata only for images the importer needs. It uses no CustomJS or AI modules. A separate recovery scenario can request fresh URLs for pending jobs even when the polling trigger has no new posts. Both live five-post acquisition batches used 10 Make credits each, and a recovery run with no pending work used two. Make credits depend on the number of image batches and actual connector behavior. The aim is to fit the free Make plan, including during backfill.
 
 ## Content handling
 

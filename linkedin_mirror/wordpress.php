@@ -41,6 +41,10 @@ function lm_find_post($urn, $slug) {
             if (!$block['blockName'] && !trim($block['innerHTML'])) {
                 continue;
             }
+            // Older importers placed the attribution immediately before their media.
+            if (in_array($block['blockName'], ['core/image', 'core/gallery'], true)) {
+                continue;
+            }
             if ($block['blockName'] === 'core/paragraph' && trim(wp_strip_all_tags($block['innerHTML'])) === 'Originally posted on LinkedIn'
                 && preg_match('/href=["\']([^"\']+)["\']/', $block['innerHTML'], $match)
                 && rawurldecode(html_entity_decode($match[1])) === $url . $urn . '/') {
