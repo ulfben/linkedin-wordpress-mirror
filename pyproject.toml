@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "linkedin-wordpress-mirror"
+version = "0.1.0"
+description = "Self-hosted importer for an organization's LinkedIn posts and media"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+linkedin-wordpress-mirror = "linkedin_mirror.__main__:main"
+
+[tool.setuptools]
+packages = ["linkedin_mirror"]
+
+[tool.setuptools.package-data]
+linkedin_mirror = ["wordpress.php"]

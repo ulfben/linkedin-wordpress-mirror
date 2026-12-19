@@ -1,0 +1,188 @@
+<?php
+// Invoked locally by WP-CLI. It is not a public WordPress plugin or endpoint.
+if (!defined('WP_CLI') || !WP_CLI) {
+    exit(1);
+}
+
+function lm_fail($message) {
+    WP_CLI::error($message);
+}
+
+function lm_post_urn($urn) {
+    if (!is_string($urn) || !preg_match('/^urn:li:(share|ugcPost):[0-9]+$/D', $urn)) {
+        lm_fail('Invalid LinkedIn post URN');
+    }
+    return $urn;
+}
+
+function lm_find_post($urn, $slug) {
+    global $wpdb;
+    $urn = lm_post_urn($urn);
+    // Also recognize earlier imports that used a source link or deterministic slug.
+    $url = 'https://www.linkedin.com/feed/update/';
+    $candidates = $wpdb->get_col($wpdb->prepare(
+        "SELECT DISTINCT p.ID FROM {$wpdb->posts} p
+         LEFT JOIN {$wpdb->postmeta} m ON m.post_id=p.ID AND m.meta_key='_linkedin_mirror_source'
+         WHERE p.post_type='post' AND p.post_status NOT IN ('trash','auto-draft')
+           AND p.post_name NOT LIKE 'test-%%'
+           AND (m.meta_value=%s OR p.post_name=%s OR p.post_content LIKE %s OR p.post_content LIKE %s)",
+        $urn, $slug, '%' . $wpdb->esc_like($url . $urn . '/') . '%',
+        '%' . $wpdb->esc_like($url . rawurlencode($urn) . '/') . '%'
+    ));
+    $ids = [];
+    foreach ($candidates as $candidate) {
+        $post = get_post((int) $candidate);
+        if ($post->post_name === $slug || get_post_meta($post->ID, '_linkedin_mirror_source', true) === $urn) {
+            $ids[] = $post->ID;
+            continue;
+        }
+        // A reference to the source anywhere in another article is not an import marker.
+        foreach (array_reverse(parse_blocks($post->post_content)) as $block) {
+            if (!$block['blockName'] && !trim($block['innerHTML'])) {
+                continue;
+            }
+            if ($block['blockName'] === 'core/paragraph' && trim(wp_strip_all_tags($block['innerHTML'])) === 'Originally posted on LinkedIn'
+                && preg_match('/href=["\']([^"\']+)["\']/', $block['innerHTML'], $match)
+                && rawurldecode(html_entity_decode($match[1])) === $url . $urn . '/') {
+                $ids[] = $post->ID;
+            }
+            break;
+        }
+    }
+    if (count($ids) > 1) {
+        lm_fail('Multiple WordPress posts match this LinkedIn source');
+    }
+    if (!$ids) {
+        return ['id' => null, 'complete' => false];
+    }
+    $id = (int) $ids[0];
+    $owned = get_post_meta($id, '_linkedin_mirror_source', true) === $urn;
+    $complete = !$owned || get_post_meta($id, '_linkedin_mirror_complete', true) === '1' || get_post_status($id) !== 'draft';
+    return ['id' => $id, 'complete' => $complete];
+}
+
+function lm_media_title($post_urn, $image_urn, $position) {
+    lm_post_urn($post_urn);
+    if (!is_string($image_urn) || !preg_match('/^urn:li:image:[A-Za-z0-9_-]+$/D', $image_urn) || $position < 1) {
+        lm_fail('Invalid LinkedIn image identity');
+    }
+    return 'linkedin-' . str_replace(':', '-', $post_urn) . '-' . $position . '-' . substr(hash('sha256', $image_urn), 0, 12);
+}
+
+function lm_find_media($title) {
+    global $wpdb;
+    $ids = $wpdb->get_col($wpdb->prepare(
+        "SELECT ID FROM {$wpdb->posts} WHERE post_type='attachment' AND post_status='inherit' AND post_title=%s",
+        $title
+    ));
+    if (count($ids) > 1) {
+        lm_fail('Multiple WordPress attachments match this LinkedIn image');
+    }
+    if (!$ids) {
+        return ['id' => null];
+    }
+    $id = (int) $ids[0];
+    $file = get_attached_file($id);
+    if (!$file || !is_readable($file) || !wp_attachment_is_image($id)) {
+        lm_fail('Existing LinkedIn attachment does not have a readable local image');
+    }
+    return ['id' => $id, 'url' => wp_get_attachment_url($id)];
+}
+
+function lm_import_media($input, $title) {
+    $existing = lm_find_media($title);
+    if ($existing['id']) {
+        return $existing;
+    }
+    require_once ABSPATH . 'wp-admin/includes/file.php';
+    require_once ABSPATH . 'wp-admin/includes/media.php';
+    require_once ABSPATH . 'wp-admin/includes/image.php';
+    $extension = $input['extension'];
+    if (!in_array($extension, ['jpg', 'png', 'gif', 'webp', 'avif'], true) || !is_readable($input['file'])) {
+        lm_fail('Missing or unsupported downloaded image');
+    }
+    $file = ['name' => $title . '.' . $extension, 'tmp_name' => $input['file']];
+    $id = media_handle_sideload($file, 0, null, [
+        'post_title' => $title,
+        'meta_input' => [
+            '_linkedin_mirror_image_source' => $input['image_urn'],
+            '_linkedin_mirror_post_source' => $input['post_urn'],
+        ],
+    ]);
+    if (is_wp_error($id)) {
+        lm_fail('WordPress media upload failed: ' . $id->get_error_code());
+    }
+    update_post_meta($id, '_wp_attachment_image_alt', wp_slash($input['alt']));
+    return lm_find_media($title);
+}
+
+function lm_create_draft($input) {
+    $urn = lm_post_urn($input['urn']);
+    $existing = lm_find_post($urn, $input['slug']);
+    if ($existing['complete']) {
+        return ['id' => $existing['id']];
+    }
+    $author = (int) $input['author'];
+    $category = (int) $input['category'];
+    $tag = (int) $input['tag'];
+    $featured = (int) ($input['featured_id'] ?? 0);
+    if (!$author || !get_userdata($author) || ($category && !term_exists($category, 'category')) || ($tag && !term_exists($tag, 'post_tag'))) {
+        lm_fail('Invalid WordPress author, category or tag configuration');
+    }
+    if ($featured && !wp_attachment_is_image($featured)) {
+        lm_fail('Invalid featured media ID');
+    }
+    $data = [
+        'post_type' => 'post', 'post_status' => 'draft', 'post_author' => $author,
+        'post_name' => $input['slug'], 'post_title' => $input['title'], 'post_content' => $input['content'],
+        'post_date_gmt' => $input['date_gmt'], 'post_date' => get_date_from_gmt($input['date_gmt']),
+        'meta_input' => ['_linkedin_mirror_source' => $urn],
+    ];
+    if ($existing['id']) {
+        $data['ID'] = $existing['id'];
+    }
+    $id = wp_insert_post(wp_slash($data), true);
+    if (is_wp_error($id) || !$id) {
+        lm_fail('WordPress draft creation failed');
+    }
+    if ($category && is_wp_error(wp_set_post_terms($id, [$category], 'category'))) {
+        lm_fail('Could not assign WordPress category');
+    }
+    if ($tag && is_wp_error(wp_set_post_terms($id, [$tag], 'post_tag'))) {
+        lm_fail('Could not assign WordPress tag');
+    }
+    if ($featured) {
+        set_post_thumbnail($id, $featured);
+    } else {
+        delete_post_thumbnail($id);
+    }
+    if ((int) get_post_thumbnail_id($id) !== $featured) {
+        lm_fail('Could not set WordPress featured image');
+    }
+    update_post_meta($id, '_linkedin_mirror_complete', '1');
+    if (get_post_meta($id, '_linkedin_mirror_complete', true) !== '1') {
+        lm_fail('Could not mark LinkedIn draft complete');
+    }
+    return ['id' => (int) $id];
+}
+
+$input = json_decode(stream_get_contents(STDIN), true);
+if (!is_array($input)) {
+    lm_fail('Invalid importer request');
+}
+switch ($input['action'] ?? '') {
+    case 'find_post':
+        $result = lm_find_post($input['urn'], $input['slug']);
+        break;
+    case 'find_image':
+    case 'import_image':
+        $title = lm_media_title($input['post_urn'], $input['image_urn'], (int) $input['position']);
+        $result = $input['action'] === 'find_image' ? lm_find_media($title) : lm_import_media($input, $title);
+        break;
+    case 'create_draft':
+        $result = lm_create_draft($input);
+        break;
+    default:
+        lm_fail('Unknown importer action');
+}
+WP_CLI::line(wp_json_encode($result, JSON_UNESCAPED_SLASHES));

@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.sqlite3*
+/state/
+/dist/
+*.egg-info/
+/make/local/

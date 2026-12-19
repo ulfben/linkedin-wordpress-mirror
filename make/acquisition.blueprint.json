@@ -1,0 +1,302 @@
+{
+  "name": "LinkedIn mirror - batch acquisition",
+  "flow": [
+    {
+      "id": 1,
+      "module": "linkedin:watchOrganizationPosts2",
+      "version": 2,
+      "parameters": {
+        "limit": 20,
+        "organization": "urn:li:organization:123456"
+      },
+      "mapper": {},
+      "metadata": {
+        "designer": {
+          "x": 300,
+          "y": 0,
+          "name": "Watch organization posts"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "module": "builtin:BasicAggregator",
+      "version": 1,
+      "parameters": {
+        "feeder": 1
+      },
+      "mapper": {
+        "id": "{{1.id}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 600,
+          "y": 0,
+          "name": "Collect post URNs"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "module": "linkedin:MakeAPICall",
+      "version": 2,
+      "parameters": {},
+      "mapper": {
+        "url": "/rest/posts",
+        "method": "GET",
+        "sendUnencodedQueryString": true,
+        "qs": [
+          {
+            "key": "ids",
+            "value": "List({{replace(join(map(2.array; \"id\"); \",\"); \":\"; \"%3A\")}})"
+          }
+        ],
+        "headers": [
+          {
+            "key": "X-Restli-Protocol-Version",
+            "value": "2.0.0"
+          },
+          {
+            "key": "Linkedin-Version",
+            "value": "202605"
+          },
+          {
+            "key": "X-RestLi-Method",
+            "value": "BATCH_GET"
+          }
+        ]
+      },
+      "metadata": {
+        "designer": {
+          "x": 900,
+          "y": 0,
+          "name": "Get full posts"
+        }
+      },
+      "filter": {
+        "name": "Posts received",
+        "conditions": [
+          [
+            {
+              "a": "{{length(2.array)}}",
+              "o": "number:greater",
+              "b": "0"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "module": "json:TransformToJSON",
+      "version": 1,
+      "parameters": {
+        "space": ""
+      },
+      "mapper": {
+        "object": "{{3.body}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 1200,
+          "y": 0,
+          "name": "Serialize LinkedIn response"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "module": "json:TransformToJSON",
+      "version": 1,
+      "parameters": {
+        "space": ""
+      },
+      "mapper": {
+        "object": "{{map(2.array; \"id\")}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 1500,
+          "y": 0,
+          "name": "Serialize LinkedIn response"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "module": "http:ActionSendData",
+      "version": 3,
+      "parameters": {
+        "handleErrors": true,
+        "useNewZLibDeCompress": true
+      },
+      "mapper": {
+        "url": "https://example.invalid/linkedin-mirror/prepare",
+        "method": "post",
+        "bodyType": "raw",
+        "contentType": "application/json",
+        "data": "{\"requested_ids\":{{5.json}},\"response\":{{4.json}}}",
+        "headers": [
+          {
+            "name": "Authorization",
+            "value": "Bearer REPLACE_WITH_MIRROR_TOKEN"
+          }
+        ],
+        "qs": [],
+        "parseResponse": true,
+        "timeout": 60,
+        "gzip": true,
+        "rejectUnauthorized": true,
+        "followRedirect": false,
+        "followAllRedirects": false,
+        "shareCookies": false,
+        "serializeUrl": false,
+        "useQuerystring": false,
+        "useMtls": false,
+        "authUser": "",
+        "authPass": "",
+        "ca": ""
+      },
+      "metadata": {
+        "designer": {
+          "x": 1800,
+          "y": 0,
+          "name": "Queue posts and find missing images"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "module": "builtin:BasicFeeder",
+      "version": 1,
+      "parameters": {},
+      "mapper": {
+        "array": "{{6.data.image_batches}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 2100,
+          "y": 0,
+          "name": "Iterate missing image batches"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "module": "linkedin:MakeAPICall",
+      "version": 2,
+      "parameters": {},
+      "mapper": {
+        "url": "/rest/images",
+        "method": "GET",
+        "sendUnencodedQueryString": true,
+        "qs": [
+          {
+            "key": "ids",
+            "value": "{{7.ids_query}}"
+          }
+        ],
+        "headers": [
+          {
+            "key": "X-Restli-Protocol-Version",
+            "value": "2.0.0"
+          },
+          {
+            "key": "Linkedin-Version",
+            "value": "202605"
+          },
+          {
+            "key": "X-RestLi-Method",
+            "value": "BATCH_GET"
+          }
+        ]
+      },
+      "metadata": {
+        "designer": {
+          "x": 2400,
+          "y": 0,
+          "name": "Get image download URLs"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "module": "json:TransformToJSON",
+      "version": 1,
+      "parameters": {
+        "space": ""
+      },
+      "mapper": {
+        "object": "{{8.body}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 2700,
+          "y": 0,
+          "name": "Serialize LinkedIn response"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "module": "http:ActionSendData",
+      "version": 3,
+      "parameters": {
+        "handleErrors": true,
+        "useNewZLibDeCompress": true
+      },
+      "mapper": {
+        "url": "https://example.invalid/linkedin-mirror/images",
+        "method": "post",
+        "bodyType": "raw",
+        "contentType": "application/json",
+        "data": "{{9.json}}",
+        "headers": [
+          {
+            "name": "Authorization",
+            "value": "Bearer REPLACE_WITH_MIRROR_TOKEN"
+          }
+        ],
+        "qs": [],
+        "parseResponse": true,
+        "timeout": 60,
+        "gzip": true,
+        "rejectUnauthorized": true,
+        "followRedirect": false,
+        "followAllRedirects": false,
+        "shareCookies": false,
+        "serializeUrl": false,
+        "useQuerystring": false,
+        "useMtls": false,
+        "authUser": "",
+        "authPass": "",
+        "ca": ""
+      },
+      "metadata": {
+        "designer": {
+          "x": 3000,
+          "y": 0,
+          "name": "Supply image download URLs"
+        }
+      }
+    }
+  ],
+  "metadata": {
+    "instant": false,
+    "version": 1,
+    "scenario": {
+      "roundtrips": 1,
+      "maxErrors": 3,
+      "autoCommit": true,
+      "autoCommitTriggerLast": true,
+      "sequential": true,
+      "dataloss": false,
+      "dlq": true,
+      "confidential": false,
+      "freshVariables": false
+    },
+    "designer": {
+      "orphans": []
+    }
+  }
+}
