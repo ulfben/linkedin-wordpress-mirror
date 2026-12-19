@@ -2,7 +2,7 @@
 
 Mirror an organization's public LinkedIn posts into WordPress drafts using a lightweight Make scenario and a self-hosted Python importer. Make uses its existing LinkedIn connection to fetch post and image metadata. The importer downloads the images directly, converts content into Gutenberg blocks and creates the drafts using local WP-CLI.
 
-This project is in development. Its transformations, queue and bridge contract are tested locally. A Linux deployment has imported text-only, single-image and three-image WordPress drafts, including linked media, resolved short links and organization mentions. Two consecutive five-post polling batches completed successfully, including filtering reshares. A deliberately interrupted three-image acquisition was completed by the independent recovery scenario. Replaying a completed batch did not create duplicates or request images again.
+This project is in development.
 
 ## Architecture
 
@@ -46,7 +46,3 @@ Tests use synthetic LinkedIn data and a fake WordPress adapter. They cover text 
 The importer requires a Linux host with Python and WP-CLI and access to an existing WordPress installation. See [deployment instructions](docs/deployment.md) for the private configuration, reverse proxy and worker timer. Never put credentials or the state database in the repository.
 
 Before enabling either Make schedule, verify the supplied blueprints against the actual LinkedIn connection and inspect text-only, single-image and multi-image drafts, reshares, organization links, and a retry. The bridge's batch request syntax is based on the [LinkedIn Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api) and [Images API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api). See the [Little text format](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format) for its mention grammar.
-
-## Data retention
-
-LinkedIn's [Marketing API data storage requirements](https://learn.microsoft.com/en-us/linkedin/marketing/data-storage-requirements) impose retention limits even when the posts belong to an authenticated organization. Its [Marketing Developer Terms](https://www.linkedin.com/legal/l/marketing-api-terms) also govern use, disclosure and deletion. Permanent public archiving of posts retrieved through the Marketing API needs an appropriate permission or a source independently supplied by the organization. The deployment operator must resolve that question before enabling unattended archival.
