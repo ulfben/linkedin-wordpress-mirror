@@ -38,7 +38,8 @@ def little_tokens(value: str) -> list[str | Mention]:
             if text:
                 tokens.append("".join(text))
                 text.clear()
-            tokens.append(Mention(re.sub(rf"\\({RESERVED})", r"\1", fallback), urn))
+            tokens.append(Mention(re.sub(rf"\\({RESERVED})", r"\1", fallback),
+                                  re.sub(rf"\\({RESERVED})", r"\1", urn)))
         elif urn is not None:
             text.append(match.group())
         else:
@@ -203,6 +204,20 @@ def image_block(attachment: Attachment, alt: str) -> str:
             f'alt="{html_text(alt)}" class="wp-image-{attachment.id}"/></a></figure>\n<!-- /wp:image -->')
 
 
+def post_title(paragraphs: list[str]) -> str:
+    if not paragraphs:
+        return "LinkedIn post"
+    lines = [line.strip() for line in parse_little(paragraphs[0]).split("\n") if line.strip()]
+    if not lines:
+        return "LinkedIn post"
+    title = lines[0]
+    # A short opening such as "Come Join US!" is sometimes followed by the
+    # actual heading on the next line of the same paragraph.
+    if len(title.split()) <= 3 and len(lines) > 1 and len(lines[1]) >= 20 and not URL_PATTERN.match(lines[1]):
+        title += " – " + lines[1]
+    return title if len(title) <= 100 else title[:100].rsplit(" ", 1)[0].rstrip() + "…"
+
+
 def render_post(post: Post, attachments: list[Attachment], resolver=None, *, omit_trailing_people=True) -> tuple[str, str, int | None]:
     if [image.urn for image in post.images] != [attachment.urn for attachment in attachments]:
         raise ValueError("Imported images are incomplete or out of order")
@@ -221,8 +236,7 @@ def render_post(post: Post, attachments: list[Attachment], resolver=None, *, omi
         blocks.append(f"<!-- wp:paragraph -->\n<p>{html}</p>\n<!-- /wp:paragraph -->")
     blocks.extend(image_block(attachment, ref.alt) for ref, attachment in zip(post.images, attachments))
     blocks.append(f'<!-- wp:paragraph -->\n<p><em><a href="https://www.linkedin.com/feed/update/{post.urn}/">Originally posted on LinkedIn</a></em></p>\n<!-- /wp:paragraph -->')
-    first_line = next((line.strip() for paragraph in paragraphs for line in parse_little(paragraph).split("\n") if line.strip()), "LinkedIn post")
-    title = first_line if len(first_line) <= 100 else first_line[:100].rsplit(" ", 1)[0].rstrip() + "…"
+    title = post_title(paragraphs)
     return title, "\n\n".join(blocks), attachments[0].id if attachments else None
 
 

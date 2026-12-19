@@ -62,6 +62,23 @@ class TransformTests(unittest.TestCase):
             _, html, _ = render_post(post, [])
             self.assertIn("Alex", html)
 
+    def test_escaped_person_identifiers_in_trailing_tag_lists(self):
+        commentary = ("Body with @[Someone](urn:li:person:inside\\_text).\n\n"
+                      r"@[First Tag](urn:li:person:opaque\_identifier) @[Second Tag](urn:li:person:another-\_) ")
+        post = parse_post(raw_post(commentary=commentary), ORG)
+        _, html, _ = render_post(post, [])
+        self.assertIn("Body with Someone.", html)
+        self.assertNotIn("First Tag", html)
+        self.assertNotIn("Second Tag", html)
+
+    def test_short_heading_includes_descriptive_next_line(self):
+        post = parse_post(raw_post(commentary="Join us!\nSUBSTITUTE LECTURER IN GAME DESIGN\nhttps://example.test/job"), ORG)
+        title, html, _ = render_post(post, [])
+        self.assertEqual(title, "Join us! – SUBSTITUTE LECTURER IN GAME DESIGN")
+        self.assertIn("Join us!<br />SUBSTITUTE LECTURER IN GAME DESIGN", html)
+        link_post = parse_post(raw_post(commentary="Read more\nhttps://example.test/long-news-address"), ORG)
+        self.assertEqual(render_post(link_post, [])[0], "Read more")
+
     def test_url_resolution_and_tracking(self):
         calls = []
 

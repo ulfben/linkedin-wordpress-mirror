@@ -1,6 +1,6 @@
 # Deployment
 
-The following configuration is a starting point for the first integration test. Use a dedicated test installation or keep imports as drafts. This configuration has not been installed on a live server yet.
+The following configuration is a starting point for integration testing. Use a dedicated test installation or keep imports as drafts. The receiver and worker have completed an initial live batch test on Linux.
 
 ## 1. Prepare the host
 
@@ -59,6 +59,8 @@ Run the worker with the same environment, for example from a systemd timer every
 It takes an exclusive Linux file lock to prevent overlapping runs, retries jobs whose metadata is still available, and leaves pending jobs available for the recovery scenario. If WP-CLI fails, inspect the service logs and the `jobs.error` field in the SQLite database. The worker records attachments before creating a draft and looks up existing WordPress objects on retry.
 
 For a local development receiver without Gunicorn, use `python -m linkedin_mirror serve`. The built-in receiver binds to loopback and is intended for development. `python -m linkedin_mirror status` shows job counts. The authenticated `/status` endpoint returns the same counts.
+
+When updating an installed service, pause the worker timer and let an active worker finish before stopping the receiver. Replace the application checkout with the tested version, preserve the environment and state directory, and restart both services. Check `/status` and the worker's next timer run before resuming imports.
 
 ## 3. Configure the Make bridge
 

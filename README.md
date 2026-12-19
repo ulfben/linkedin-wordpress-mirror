@@ -2,7 +2,7 @@
 
 Mirror an organization's public LinkedIn posts into WordPress drafts using a lightweight Make scenario and a self-hosted Python importer. Make uses its existing LinkedIn connection to fetch post and image metadata. The importer downloads the images directly, converts content into Gutenberg blocks and creates the drafts using local WP-CLI.
 
-This project is in development. Its transformations, queue and bridge contract are tested locally. The first server deployment and live Make batch API integration are still pending.
+This project is in development. Its transformations, queue and bridge contract are tested locally. A first Linux deployment and live Make batch completed single-image and text-only drafts, including linked WordPress media, resolved short links, and organization mentions. Repeating the same batch was deduplicated without a second image lookup. Live multi-image, watch-trigger backfill and recovery tests remain pending.
 
 ## Architecture
 
@@ -28,7 +28,7 @@ The generated Make acquisition scenario polls up to 20 posts per run, makes one 
 - Renders personal mentions within ordinary text as plain names. By default trailing paragraphs consisting exclusively of tagged people and whitespace are omitted. Set `OMIT_TRAILING_PERSON_TAGS=false` to retain those names. Plain-text names and mixed paragraphs are preserved.
 - Resolves LinkedIn short links when possible, preserves the visible original link text, and removes known tracking query parameters from link destinations.
 - Downloads all available supported image media in their original order, determines their format by signature, and stores them as local WordPress attachments. Gutenberg image blocks link to their full-size media files, and the first image is used as the featured image.
-- Creates a deterministic title from the first non-empty line, preserves the source date, applies the configured category and tag, and includes a LinkedIn source link at the end. Every imported post starts as a draft.
+- Creates a deterministic title from the opening line, adding a descriptive second line from the same paragraph when the opening is very short. It preserves the source date, applies the configured category and tag, and includes a LinkedIn source link at the end. Every imported post starts as a draft.
 
 ## Run the tests
 
