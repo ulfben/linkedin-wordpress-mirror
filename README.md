@@ -26,9 +26,9 @@ The generated Make acquisition scenario polls up to 20 posts per run, makes one 
 - Preserves source commentary, paragraphs, line breaks, hashtags and other LinkedIn Little text escapes.
 - Converts organization mentions into LinkedIn organization links using the organization URN's numeric ID. These links do not depend on vanity URLs or additional profile API calls.
 - Renders personal mentions within ordinary text as plain names. By default trailing paragraphs consisting exclusively of tagged people and whitespace are omitted. Set `OMIT_TRAILING_PERSON_TAGS=false` to retain those names. Plain-text names and mixed paragraphs are preserved.
-- Resolves LinkedIn short links when possible, preserves the visible original link text, and removes known tracking query parameters from link destinations.
+- Expands LinkedIn short links and uses the public destination page's headline when available. If the headline cannot be retrieved, the expanded address is displayed. Direct links retain their original labels, and known tracking query parameters are removed from link destinations.
 - Downloads all available supported image media in their original order, determines their format by signature, and stores them as local WordPress attachments. Gutenberg image blocks link to their full-size media files, and the first image is used as the featured image.
-- Creates a deterministic title from the opening line, adding a descriptive second line from the same paragraph when the opening is very short. It preserves the source date, applies the configured category and tag, and includes a LinkedIn source link at the end. Every imported post starts as a draft.
+- Creates a deterministic title from the opening line, adding a descriptive second line from the same paragraph when the opening is very short. It sets the source date as the draft's explicit publication date and records the actual import time as its modification date, applies the configured category and tag, and includes a LinkedIn source link at the end. Every imported post starts as a draft.
 
 ## Run the tests
 

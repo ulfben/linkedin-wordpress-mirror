@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from html import escape, unescape
 from html.parser import HTMLParser
+from http.client import HTTPException
 import re
 from time import monotonic
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
@@ -8,6 +9,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from urllib.error import HTTPError, URLError
 
 from .model import Post, ORGANIZATION_URN
+from .page_titles import PageHeadline, fetch_html
 
 
 RESERVED = r"[|{}@\[\]()<>#\\*_~]"
@@ -163,12 +165,41 @@ def resolve_url(value: str, fetch=redirect_response, deadline: float | None = No
             if not target:
                 break
             current = urljoin(current, unescape(target))
-    except (ValueError, URLError, OSError, TimeoutError):
+    except (ValueError, URLError, HTTPException, OSError, AssertionError):
         pass
     return value
 
 
-def linkify(line: str, resolver=resolve_url) -> str:
+def resolve_link(value: str, fetch=redirect_response, page_fetch=fetch_html,
+                 deadline: float | None = None) -> tuple[str, str]:
+    deadline = deadline if deadline is not None else monotonic() + 15
+    destination = resolve_url(value, fetch=fetch, deadline=deadline)
+    if not re.match(r"^https?://lnkd\.in/", value, re.I) or destination == value:
+        return destination, value
+
+    # A resolved URL is already a useful label when its page is unavailable.
+    current = destination
+    try:
+        for _ in range(5):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                break
+            location, body = page_fetch(current, min(5, remaining))
+            if location:
+                current = urljoin(current, location)
+                continue
+            if not body:
+                break
+            page = PageHeadline()
+            page.feed(body)
+            destination = clean_url(current)
+            return destination, page.headline() or destination
+    except (ValueError, HTTPException, OSError, AssertionError):
+        pass
+    return destination, destination
+
+
+def linkify(line: str, resolver=resolve_link) -> str:
     parts = []
     cursor = 0
     for match in URL_PATTERN.finditer(line):
@@ -182,7 +213,9 @@ def linkify(line: str, resolver=resolve_url) -> str:
         if not url:
             continue
         parts.append(html_text(line[cursor:match.start()]))
-        parts.append(f'<a href="{html_text(resolver(url))}">{html_text(url)}</a>{html_text(trailing)}')
+        resolved = resolver(url)
+        destination, label = (resolved, url) if isinstance(resolved, str) else resolved
+        parts.append(f'<a href="{html_text(destination)}">{html_text(label)}</a>{html_text(trailing)}')
         cursor = match.end()
     parts.append(html_text(line[cursor:]))
     return "".join(parts)
@@ -229,7 +262,7 @@ def render_post(post: Post, attachments: list[Attachment], resolver=None, *, omi
             tokens.pop()
             paragraphs.pop()
     deadline = monotonic() + 15
-    resolver = resolver or (lambda value: resolve_url(value, deadline=deadline))
+    resolver = resolver or (lambda value: resolve_link(value, deadline=deadline))
     blocks = []
     for paragraph in tokens:
         html = render_tokens(paragraph, resolver)

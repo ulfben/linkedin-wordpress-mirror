@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
 import unittest
+from unittest.mock import patch
 
 from linkedin_mirror.model import ImageRef, Post, parse_post
-from linkedin_mirror.transform import Attachment, image_extension, parse_little, render_post, resolve_url
+from linkedin_mirror.page_titles import fetch_html, public_address
+from linkedin_mirror.transform import Attachment, image_extension, parse_little, render_post, resolve_link, resolve_url
 
 
 ORG = "urn:li:organization:12345"
@@ -96,6 +98,46 @@ class TransformTests(unittest.TestCase):
         _, html, _ = render_post(post, [])
         self.assertIn('href="https://example.test/page?a=1&amp;b=2">https://example.test/page?a=1&amp;utm_source=li&amp;b=2</a>', html)
         self.assertIn('href="https://example.test/wiki/Topic_(game)">https://example.test/wiki/Topic_(game)</a>.', html)
+
+    def test_expanded_link_uses_page_headline_and_clean_final_url(self):
+        short = "https://lnkd.in/test"
+        initial = "https://example.test/old?utm_source=linkedin"
+        final = "https://example.test/article?item=2"
+        calls = []
+
+        def page_fetch(url, timeout):
+            calls.append(url)
+            if len(calls) == 1:
+                return "/article?item=2&utm_source=redirect", ""
+            return None, ('<title>Site title</title><meta property="og:title" content="Social title">'
+                          '<h1>Games &amp; Innovation <span>2026</span></h1>')
+
+        resolver = lambda url: resolve_link(url, fetch=lambda *_: (initial, ""), page_fetch=page_fetch)
+        post = parse_post(raw_post(commentary=f"Read more: {short}. https://example.test/direct"), ORG)
+        _, html, _ = render_post(post, [], resolver=resolver)
+        self.assertIn(f'<a href="{final}">Games &amp; Innovation 2026</a>.', html)
+        self.assertIn('<a href="https://example.test/direct">https://example.test/direct</a>', html)
+        self.assertEqual(calls, ["https://example.test/old", final + "&utm_source=redirect"])
+
+    def test_expanded_link_fallbacks(self):
+        short = "https://lnkd.in/test"
+        target = "https://example.test/article"
+        fetch = lambda *_: (target, "")
+        for html, label in [("<meta property='og:title' content='Shared &amp; useful'>", "Shared & useful"),
+                            ("<title>Document title</title>", "Document title"), ("", target)]:
+            self.assertEqual(resolve_link(short, fetch=fetch, page_fetch=lambda *_: (None, html)), (target, label))
+        self.assertEqual(resolve_link(short, fetch=fetch, page_fetch=lambda *_: ("file:///etc/passwd", "")), (target, target))
+        self.assertEqual(resolve_link(short, fetch=lambda *_: (None, "")), (short, short))
+
+    def test_page_fetch_refuses_non_public_addresses(self):
+        for address in ("127.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "::ffff:10.0.0.1", "224.0.0.1"):
+            self.assertFalse(public_address(address))
+        self.assertTrue(public_address("8.8.8.8"))
+        with patch("linkedin_mirror.page_titles.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("127.0.0.1", 443))]), \
+             patch("linkedin_mirror.page_titles.socket.socket") as connect:
+            with self.assertRaises(OSError):
+                fetch_html("https://example.test/", 1)
+            connect.assert_not_called()
 
     def test_full_size_linked_image_blocks_and_order(self):
         post = parse_post(raw_post(images=(IMAGE, "urn:li:image:ExampleB")), ORG)

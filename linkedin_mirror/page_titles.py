@@ -1,0 +1,117 @@
+from html.parser import HTMLParser
+import http.client
+from ipaddress import ip_address
+import socket
+import ssl
+from time import monotonic
+from urllib.parse import quote, urlsplit
+
+
+MAX_HTML_BYTES = 512_000
+
+
+def public_address(address: str) -> bool:
+    ip = ip_address(address)
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+
+
+def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
+    """Fetch bounded HTML from a public HTTP(S) address, without following redirects."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+        raise ValueError("Invalid page URL")
+    port = 443 if parts.scheme == "https" else 80
+    if parts.port not in (None, port):
+        raise ValueError("Unsupported page port")
+    host = parts.hostname.encode("idna").decode("ascii")
+    deadline = monotonic() + timeout
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+
+    for family, kind, protocol, _, address in addresses:
+        if not public_address(address[0]):
+            continue
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Page lookup timed out")
+        # Connect to the checked address itself. TLS still verifies the original
+        # hostname, so a DNS change cannot redirect this connection internally.
+        sock = socket.socket(family, kind, protocol)
+        try:
+            sock.settimeout(remaining)
+            sock.connect(address)
+            if parts.scheme == "https":
+                sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+        except OSError:
+            sock.close()
+            continue
+        break
+    else:
+        raise OSError("No reachable public page address")
+
+    connection_type = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    connection = connection_type(host, port, timeout=remaining)
+    connection.sock = sock
+    path = quote(parts.path or "/", safe="/%:@!$&'()*+,;=-._~")
+    if parts.query:
+        path += "?" + quote(parts.query, safe="/%?:@!$&'()*+,;=-._~")
+    try:
+        connection.request("GET", path, headers={"User-Agent": "LinkedInWordPressMirror/0.1",
+                                                "Accept": "text/html,application/xhtml+xml"})
+        with connection.getresponse() as response:
+            if 300 <= response.status < 400:
+                return response.getheader("Location"), ""
+            if response.status != 200 or response.headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
+                return None, ""
+            body = bytearray()
+            while len(body) < MAX_HTML_BYTES and monotonic() < deadline:
+                chunk = response.read1(min(65536, MAX_HTML_BYTES - len(body)))
+                if not chunk:
+                    break
+                body.extend(chunk)
+            encoding = response.headers.get_content_charset() or "utf-8"
+            try:
+                return None, body.decode(encoding, "replace")
+            except LookupError:
+                return None, body.decode("utf-8", "replace")
+    finally:
+        connection.close()
+
+
+class PageHeadline(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.social_title = ""
+        self.heading = ""
+        self.document_title = ""
+        self.active = None
+        self.text = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta":
+            values = dict(attrs)
+            if (values.get("property") or "").lower() == "og:title":
+                self.social_title = values.get("content") or ""
+        elif tag in ("h1", "title") and self.active is None:
+            self.active = tag
+            self.text = []
+
+    def handle_data(self, data):
+        if self.active:
+            self.text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == self.active:
+            value = "".join(self.text).strip()
+            if tag == "h1" and not self.heading:
+                self.heading = value
+            elif tag == "title":
+                self.document_title = value
+            self.active = None
+
+    def headline(self) -> str:
+        for value in (self.heading, self.social_title, self.document_title):
+            normalized = " ".join(value.split())
+            if normalized and len(normalized) <= 300:
+                return normalized
+        return ""

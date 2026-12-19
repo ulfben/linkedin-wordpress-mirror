@@ -145,7 +145,22 @@ function lm_create_draft($input) {
     if ($existing['id']) {
         $data['ID'] = $existing['id'];
     }
-    $id = wp_insert_post(wp_slash($data), true);
+    // The block editor treats identical publication and modification dates as
+    // an unset ("Immediately") publication date for a draft.
+    $stamp_modified = static function ($post_data) use ($data) {
+        if ($post_data['post_type'] === 'post' && $post_data['post_status'] === 'draft'
+            && $post_data['post_name'] === $data['post_name']) {
+            $post_data['post_modified_gmt'] = current_time('mysql', true);
+            $post_data['post_modified'] = get_date_from_gmt($post_data['post_modified_gmt']);
+        }
+        return $post_data;
+    };
+    add_filter('wp_insert_post_data', $stamp_modified);
+    try {
+        $id = wp_insert_post(wp_slash($data), true);
+    } finally {
+        remove_filter('wp_insert_post_data', $stamp_modified);
+    }
     if (is_wp_error($id) || !$id) {
         lm_fail('WordPress draft creation failed');
     }
