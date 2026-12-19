@@ -62,6 +62,17 @@ For a local development receiver without Gunicorn, use `python -m linkedin_mirro
 
 When updating an installed service, pause the worker timer and let an active worker finish before stopping the receiver. Replace the application checkout with the tested version, preserve the environment and state directory, and restart both services. Check `/status` and the worker's next timer run before resuming imports.
 
+### Preserve dates when publishing drafts
+
+WordPress bulk publishing resets the publication dates of drafts. The optional [LinkedIn Mirror Dates plugin](../linkedin_mirror/linkedin-mirror-dates.php) preserves the saved historical date when a completed imported draft is first published, including through bulk edit. Install the PHP file in the site's plugins directory and activate it:
+
+```sh
+cp linkedin_mirror/linkedin-mirror-dates.php /var/www/example/public_html/wp-content/plugins/
+wp --path=/var/www/example/public_html plugin activate linkedin-mirror-dates
+```
+
+The plugin preserves dates on imports pending review too. If you want to use a different historical date, save that date on the draft before publishing. Other posts and subsequent edits to published imports retain normal WordPress behavior.
+
 ## 3. Configure the Make bridge
 
 Import `make/acquisition.blueprint.json` into a separate scenario. Select the same LinkedIn connection on the watch module and both batch API modules. Choose your organization, and set the poll limit, initially one for a single-post test. The built-in API version in the template must be supported by your LinkedIn connection; review it periodically.
@@ -82,5 +93,5 @@ Import `make/recovery.blueprint.json` for an independent recovery run. It calls 
 - Confirm Make can perform batch post and image requests using its existing LinkedIn connection. Inspect its actual body mappings and check the receiver's response counts.
 - Run one text-only post, one single-image post, one multi-image post, and one reshare. Repeat an already imported post and inspect the server queue and WordPress. Confirm actual creation date, category, tag, body, mention links, ordered full-size linked images and featured image. If earlier test drafts use the same source, the importer recognizes the existing source and avoids an extra draft; resolve test records deliberately before backfilling.
 - Confirm WordPress can reopen and validate each block, and verify recovery from a WordPress or image download error without a duplicate attachment or post. A live test deliberately stopped after queuing a three-image post. The independent recovery run supplied all three image URLs, and the worker created one draft in the correct image order. Replaying the acquisition left the draft and attachments unchanged. The importer recognizes objects by deterministic source metadata, slug or a matching attribution at the end of the text, but a crash inside WordPress itself could still leave an unreferenced file on disk.
-- Measure real Make credit consumption across a five- or twenty-post batch before assuming the free-plan budget. Keep the two current incomplete CustomJS executions recorded until their source posts are recovered or already represented in WordPress.
+- Measure real Make credit consumption across a five- or twenty-post batch before assuming the free-plan budget.
 - Resolve the LinkedIn data-retention requirements before enabling the permanent archive.

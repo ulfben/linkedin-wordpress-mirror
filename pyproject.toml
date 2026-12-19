@@ -17,4 +17,4 @@ linkedin-wordpress-mirror = "linkedin_mirror.__main__:main"
 packages = ["linkedin_mirror"]
 
 [tool.setuptools.package-data]
-linkedin_mirror = ["wordpress.php"]
+linkedin_mirror = ["wordpress.php", "linkedin-mirror-dates.php"]

@@ -18,7 +18,7 @@ flowchart LR
 
 The Python worker holds a local lock, retries unfinished jobs and reuses WordPress attachments by source identity. The queue retains completed post URNs and their WordPress IDs while removing the temporary commentary, image references and signed links after a successful import. Repeat deliveries therefore do not create another draft. Existing WordPress posts with a matching LinkedIn source link or slug are also recognized.
 
-The generated Make acquisition scenario polls up to 20 posts per run, makes one batch lookup for their full metadata, and requests image metadata only for images the importer needs. It uses no CustomJS or AI modules. A separate recovery scenario can request fresh URLs for pending jobs even when the polling trigger has no new posts. Both live five-post acquisition batches used 10 Make credits each, and a recovery run with no pending work used two. Make credits depend on the number of image batches and actual connector behavior. The aim is to fit the free Make plan, including during backfill.
+The generated Make acquisition scenario polls up to 20 posts per run, makes one batch lookup for their full metadata, and requests image metadata only for images the importer needs. It uses no CustomJS or AI modules. A separate recovery scenario can request fresh URLs for pending jobs even when the polling trigger has no new posts. A live 20-post batch used 10 Make credits, and a recovery run with no pending work used two. Make credits depend on the number of image batches and actual connector behavior. The aim is to fit the free Make plan, including during backfill.
 
 ## Content handling
 
@@ -43,6 +43,6 @@ Tests use synthetic LinkedIn data and a fake WordPress adapter. They cover text 
 
 ## Configuration and deployment
 
-The importer requires a Linux host with Python and WP-CLI and access to an existing WordPress installation. See [deployment instructions](docs/deployment.md) for the private configuration, reverse proxy and worker timer. Never put credentials or the state database in the repository.
+The importer requires a Linux host with Python and WP-CLI and access to an existing WordPress installation. See [deployment instructions](docs/deployment.md) for the private configuration, reverse proxy, worker timer and optional WordPress plugin that preserves dates when bulk publishing. Never put credentials or the state database in the repository.
 
 Before enabling either Make schedule, verify the supplied blueprints against the actual LinkedIn connection and inspect text-only, single-image and multi-image drafts, reshares, organization links, and a retry. The bridge's batch request syntax is based on the [LinkedIn Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api) and [Images API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api). See the [Little text format](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format) for its mention grammar.
