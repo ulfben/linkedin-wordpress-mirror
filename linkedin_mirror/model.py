@@ -23,6 +23,7 @@ class Post:
 
     @property
     def slug(self) -> str:
+        """The old identifier-based slug, retained for duplicate lookup."""
         return self.urn.lower().replace("urn:li:", "linkedin-", 1).replace(":", "-")
 
 

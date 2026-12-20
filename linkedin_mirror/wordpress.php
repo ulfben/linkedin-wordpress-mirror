@@ -24,9 +24,9 @@ function lm_find_post($urn, $slug) {
         "SELECT DISTINCT p.ID FROM {$wpdb->posts} p
          LEFT JOIN {$wpdb->postmeta} m ON m.post_id=p.ID AND m.meta_key='_linkedin_mirror_source'
          WHERE p.post_type='post' AND p.post_status NOT IN ('trash','auto-draft')
-           AND p.post_name NOT LIKE 'test-%%'
+           AND (p.post_name<>%s OR m.meta_value=%s)
            AND (m.meta_value=%s OR p.post_name=%s OR p.post_content LIKE %s OR p.post_content LIKE %s)",
-        $urn, $slug, '%' . $wpdb->esc_like($url . $urn . '/') . '%',
+        'test-' . $slug, $urn, $urn, $slug, '%' . $wpdb->esc_like($url . $urn . '/') . '%',
         '%' . $wpdb->esc_like($url . rawurlencode($urn) . '/') . '%'
     ));
     $ids = [];
@@ -138,24 +138,28 @@ function lm_create_draft($input) {
     }
     $data = [
         'post_type' => 'post', 'post_status' => 'draft', 'post_author' => $author,
-        'post_name' => $input['slug'], 'post_title' => $input['title'], 'post_content' => $input['content'],
+        // WordPress generates the permalink from the final title when published.
+        'post_title' => $input['title'], 'post_content' => $input['content'],
         'post_date_gmt' => $input['date_gmt'], 'post_date' => get_date_from_gmt($input['date_gmt']),
         'meta_input' => ['_linkedin_mirror_source' => $urn],
     ];
     if ($existing['id']) {
         $data['ID'] = $existing['id'];
+        if (get_post_field('post_name', $existing['id']) === $input['slug']) {
+            $data['post_name'] = '';
+        }
     }
     // The block editor treats identical publication and modification dates as
     // an unset ("Immediately") publication date for a draft.
-    $stamp_modified = static function ($post_data) use ($data) {
+    $stamp_modified = static function ($post_data, $postarr) use ($urn) {
         if ($post_data['post_type'] === 'post' && $post_data['post_status'] === 'draft'
-            && $post_data['post_name'] === $data['post_name']) {
+            && ($postarr['meta_input']['_linkedin_mirror_source'] ?? null) === $urn) {
             $post_data['post_modified_gmt'] = current_time('mysql', true);
             $post_data['post_modified'] = get_date_from_gmt($post_data['post_modified_gmt']);
         }
         return $post_data;
     };
-    add_filter('wp_insert_post_data', $stamp_modified);
+    add_filter('wp_insert_post_data', $stamp_modified, 10, 2);
     try {
         $id = wp_insert_post(wp_slash($data), true);
     } finally {

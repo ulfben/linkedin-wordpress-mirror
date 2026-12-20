@@ -16,7 +16,7 @@ flowchart LR
     Q -->|Local WP-CLI| WP[WordPress drafts + media]
 ```
 
-The Python worker holds a local lock, retries unfinished jobs and reuses WordPress attachments by source identity. The queue retains completed post URNs and their WordPress IDs while removing the temporary commentary, image references and signed links after a successful import. Repeat deliveries therefore do not create another draft. Existing WordPress posts with a matching LinkedIn source link or slug are also recognized.
+The Python worker holds a local lock, retries unfinished jobs and reuses WordPress attachments by source identity. The queue retains completed post URNs and their WordPress IDs while removing the temporary commentary, image references and signed links after a successful import. Repeat deliveries therefore do not create another draft. Existing WordPress posts with a matching LinkedIn source link or legacy identifier-based slug are also recognized.
 
 The generated Make acquisition scenario polls up to 20 posts per run, makes one batch lookup for their full metadata, and requests image metadata only for images the importer needs. It uses no CustomJS or AI modules. A separate recovery scenario can request fresh URLs for pending jobs even when the polling trigger has no new posts. A live 20-post batch used 10 Make credits, and a recovery run with no pending work used two. Make credits depend on the number of image batches and actual connector behavior. The aim is to fit the free Make plan, including during backfill.
 
@@ -28,7 +28,7 @@ The generated Make acquisition scenario polls up to 20 posts per run, makes one 
 - Renders personal mentions within ordinary text as plain names. By default trailing paragraphs consisting exclusively of tagged people and whitespace are omitted. Set `OMIT_TRAILING_PERSON_TAGS=false` to retain those names. Plain-text names and mixed paragraphs are preserved.
 - Expands LinkedIn short links and uses the public destination page's headline when available. If the headline cannot be retrieved, the expanded address is displayed. Direct links retain their original labels, and known tracking query parameters are removed from link destinations.
 - Downloads all available supported image media in their original order, determines their format by signature, and stores them as local WordPress attachments. Gutenberg image blocks link to their full-size media files, and the first image is used as the featured image.
-- Creates a deterministic title from the opening line, adding a descriptive second line from the same paragraph when the opening is very short. It sets the source date as the draft's explicit publication date and records the actual import time as its modification date, applies the configured category and tag, and includes a LinkedIn source link at the end. Every imported post starts as a draft.
+- Creates a deterministic title from the opening line, adding a descriptive second line from the same paragraph when the opening is very short. It sets the source date as the draft's explicit publication date and records the actual import time as its modification date, applies the configured category and tag, and includes a LinkedIn source link at the end. Every imported post starts as a draft, with WordPress generating the permalink from its title on publishing.
 
 ## Run the tests
 

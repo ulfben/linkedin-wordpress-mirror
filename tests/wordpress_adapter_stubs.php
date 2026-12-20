@@ -1,0 +1,73 @@
+<?php
+// Minimal WordPress doubles for exercising the real WP-CLI adapter entry point.
+define('WP_CLI', true);
+const TEST_SOURCE = 'urn:li:share:1000000000000000000';
+const TEST_LEGACY_SLUG = 'linkedin-share-1000000000000000000';
+
+class WP_CLI {
+    public static function error($message) { throw new RuntimeException($message); }
+    public static function line($message) { echo $message, PHP_EOL; }
+}
+
+class TestWpdb {
+    public $posts = 'wp_posts';
+    public $postmeta = 'wp_postmeta';
+    public function esc_like($value) { return $value; }
+    public function prepare($query, ...$args) { return $query; }
+    public function get_col($query) { return getenv('LM_TEST_CASE') === 'new' ? [] : [42]; }
+}
+
+$wpdb = new TestWpdb();
+$test_filter = null;
+$test_complete = getenv('LM_TEST_CASE') === 'existing' ? '1' : '';
+
+function get_post($id) {
+    return (object) [
+        'ID' => $id,
+        'post_name' => getenv('LM_TEST_CASE') === 'legacy' ? TEST_LEGACY_SLUG : 'test-a-readable-title',
+    ];
+}
+function get_post_field($field, $id) { return get_post($id)->$field; }
+function get_post_status($id) { return 'draft'; }
+function get_post_meta($id, $key, $single) {
+    global $test_complete;
+    return $key === '_linkedin_mirror_source' ? TEST_SOURCE : $test_complete;
+}
+function update_post_meta($id, $key, $value) {
+    global $test_complete;
+    $test_complete = $value;
+}
+function get_userdata($id) { return (object) ['ID' => $id]; }
+function wp_slash($value) { return $value; }
+function is_wp_error($value) { return false; }
+function delete_post_thumbnail($id) {}
+function get_post_thumbnail_id($id) { return 0; }
+function wp_json_encode($value, $flags) { return json_encode($value, $flags); }
+function current_time($format, $gmt) { return '2026-01-15 12:00:00'; }
+function get_date_from_gmt($value) {
+    return (new DateTimeImmutable($value, new DateTimeZone('UTC')))
+        ->setTimezone(new DateTimeZone('Europe/Stockholm'))->format('Y-m-d H:i:s');
+}
+function add_filter($hook, $callback, $priority, $accepted_args) {
+    global $test_filter;
+    $test_filter = $callback;
+    if ($accepted_args !== 2) { throw new RuntimeException('Date filter must receive the original post arguments.'); }
+}
+function remove_filter($hook, $callback) {}
+
+function wp_insert_post($postarr, $error) {
+    global $test_filter;
+    if (!empty($postarr['post_name']) || $postarr['post_title'] !== 'A readable title') {
+        throw new RuntimeException('Draft must leave the slug empty and preserve its title.');
+    }
+    if (($postarr['meta_input']['_linkedin_mirror_source'] ?? null) !== TEST_SOURCE) {
+        throw new RuntimeException('Missing source metadata for duplicate prevention.');
+    }
+    $data = $postarr;
+    $data['post_name'] = '';
+    $data = $test_filter($data, $postarr);
+    if ($data['post_date_gmt'] !== '2023-08-03 12:30:00' || $data['post_modified_gmt'] !== '2026-01-15 12:00:00') {
+        throw new RuntimeException('Publication date must remain historical and modification date must be current.');
+    }
+    return 42;
+}
