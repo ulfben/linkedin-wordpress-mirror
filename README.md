@@ -1,49 +1,97 @@
 # LinkedIn WordPress Mirror
 
-Mirror an organization's public LinkedIn posts into WordPress drafts using a lightweight Make scenario and a self-hosted Python importer. Make uses its existing LinkedIn connection to fetch post and image metadata. The importer downloads the images directly, converts content into Gutenberg blocks and creates the drafts using local WP-CLI.
+Our department has accumulated years of news, student achievements, event announcements and other material on LinkedIn. Social media is great for reaching people, but I'd rather not entrust our institutional memory to somebody else's platform.
 
-This project is in development.
+So I built a tool to bring it home.
 
-## Architecture
+LinkedIn WordPress Mirror imports an organisation's LinkedIn posts into WordPress, complete with locally stored images, formatted text, video embeds and original publication dates. It can both keep up with new posts and work through years of existing content.
+
+It's currently running at the Department of Game Design at Uppsala University, where we're using it to recover our LinkedIn back catalogue.
+
+**[See the results on our website!](https://game.speldesign.uu.se/tag/linkedin/)**
+
+## What it does
+
+- Imports original public posts from your organisation, skipping reshares.
+- Preserves text, paragraphs, line breaks, hashtags and organisation mentions.
+- Resolves shortened links, retrieves descriptive page titles and strips tracking parameters.
+- Turns YouTube links into native, responsive WordPress embeds.
+- Downloads images into the WordPress Media Library, preserving their order and using the first as the featured image.
+- Creates editable Gutenberg posts with their original publication dates and a link back to LinkedIn.
+- Saves everything as drafts, so you get to look it over before publishing.
+
+You can safely run the importer repeatedly. It keeps track of what it has imported, recovers from interrupted imports and avoids creating duplicate posts or attachments. It also recognises posts from previous imports that contain a link to the original LinkedIn post.
+
+## How it works
+
+LinkedIn API access is awkward, so we let [Make](https://www.make.com/) deal with that. Everything else happens on our own server.
 
 ```mermaid
 flowchart LR
-    L[LinkedIn] -->|Watch and batch post lookup| M[Make]
-    M -->|POST /prepare| Q[Python + SQLite]
-    Q -->|Missing image URNs| M
-    M -->|Batch image lookup and POST /images| Q
-    Q -->|Download original media| CDN[LinkedIn CDN]
-    Q -->|Local WP-CLI| WP[WordPress drafts + media]
+    L[LinkedIn] -->|Post and image metadata| M[Make]
+    M -->|Metadata| P[Python + SQLite]
+    P -->|Missing image references| M
+    L -->|Image downloads| P
+    P -->|WP-CLI| WP[WordPress]
 ```
 
-The Python worker holds a local lock, retries unfinished jobs and reuses WordPress attachments by source identity. The queue retains completed post URNs and their WordPress IDs while removing the temporary commentary, image references and signed links after a successful import. Repeat deliveries therefore do not create another draft. Existing WordPress posts with a matching LinkedIn source link or legacy identifier-based slug are also recognized.
+Make is essentially an authenticated API bridge. It fetches post and image metadata and hands it over to a small Python service on our server. The service downloads the images, formats the content, manages the import queue and talks to WordPress locally through WP-CLI.
 
-The generated Make acquisition scenario polls up to 20 posts per run, makes one batch lookup for their full metadata, and requests image metadata only for images the importer needs. It uses no CustomJS or AI modules. A separate recovery scenario can request fresh URLs for pending jobs even when the polling trigger has no new posts. A live 20-post batch used 10 Make credits, and a recovery run with no pending work used two. Make credits depend on the number of image batches and actual connector behavior. The aim is to fit the free Make plan, including during backfill.
+This also makes the whole operation rather cheap. A live batch of 20 posts consumed just 10 Make credits. There's no CustomJS, no AI processing and no need to push megabytes of image data through Make.
 
-## Content handling
+The aim is to run comfortably within Make's free plan, even when importing a substantial back catalogue. Actual credit consumption depends on the number of image batches and the behaviour of the LinkedIn connector.
 
-- Imports published, public original posts from the configured organization and skips reshares.
-- Preserves source commentary, paragraphs, line breaks, hashtags and other LinkedIn Little text escapes.
-- Converts organization mentions into LinkedIn organization links using the organization URN's numeric ID. These links do not depend on vanity URLs or additional profile API calls.
-- Renders personal mentions within ordinary text as plain names. By default trailing paragraphs consisting exclusively of tagged people and whitespace are omitted. Set `OMIT_TRAILING_PERSON_TAGS=false` to retain those names. Plain-text names and mixed paragraphs are preserved.
-- Expands LinkedIn short links and uses the public destination page's headline when available. If the headline cannot be retrieved, the expanded address is displayed. Direct links retain their original labels, and known tracking query parameters are removed from link destinations.
-- Converts YouTube video links into native, responsive WordPress embed blocks, preserving surrounding commentary.
-- Downloads all available supported image media in their original order, determines their format by signature, and stores them as local WordPress attachments. Gutenberg image blocks link to their full-size media files, and the first image is used as the featured image.
-- Creates a deterministic title from the opening line, adding a descriptive second line from the same paragraph when the opening is very short. It sets the source date as the draft's explicit publication date and records the actual import time as its modification date, applies the configured category and tag, and includes a LinkedIn source link at the end. Every imported post starts as a draft, with WordPress generating the permalink from its title on publishing.
+## A few details
 
-## Run the tests
+Getting content out of LinkedIn is one thing. Turning it into halfway decent WordPress posts is another.
 
-Python 3.11 or later is required. The importer uses the Python standard library. Run the tests without installing any dependencies:
+- **Mentions:** Organisation mentions link back to their LinkedIn pages. Personal mentions are rendered as plain names, and the long lists of tagged people often found at the end of LinkedIn posts are omitted by default. You can disable this behaviour.
+- **Links:** LinkedIn's shortened URLs are expanded, and the destination page's title is used where available.
+- **Images:** Images are stored locally, not hotlinked to LinkedIn. Each image links to its full-size version.
+- **Titles:** Post titles are derived from the opening lines of the original text.
+- **Dates:** Posts retain their original publication dates, rather than the date they were imported.
+- **Recovery:** An independent Make scenario can renew expired image download URLs and recover unfinished imports, even when there are no new LinkedIn posts.
+
+Once a post has been successfully imported, the importer retains its LinkedIn identifier and WordPress post ID, but discards the temporary content and download URLs.
+
+## Running it yourself
+
+You'll need:
+
+- A Linux host with Python 3.11 or later and WP-CLI.
+- An existing WordPress installation.
+- A Make account with a LinkedIn connection that can access your organisation's posts and images.
+
+The importer itself uses only the Python standard library.
+
+The repository includes:
+
+- Make blueprints for routine imports and recovery of interrupted jobs.
+- A Python service for receiving, queuing and processing imports.
+- An optional WordPress plugin to preserve historical publication dates when bulk-publishing drafts.
+
+See the [deployment instructions](docs/deployment.md) for the full setup.
+
+## Tests
+
+Run the test suite:
 
 ```sh
 python -m unittest discover -s tests -v
+```
+
+The tests use synthetic LinkedIn data and a fake WordPress adapter, so you don't need any external services or credentials. They cover text formatting, mentions, redirects, media formats, multi-image ordering, authentication, queue recovery and retrying failed imports without creating duplicates.
+
+The Make blueprints are checked into the repository. If you need to regenerate them:
+
+```sh
 python make/build_blueprints.py
 ```
 
-Tests use synthetic LinkedIn data and a fake WordPress adapter. They cover text formatting, mentions, redirects, media formats, multi-image ordering, empty-image posts, authentication, queue recovery, and retry after an upload succeeded but draft creation failed. The account-neutral blueprints are checked into `make/` and regenerated by `make/build_blueprints.py`.
+## Status
 
-## Configuration and deployment
+Early days, but already in production on our own server, working its way through several years of LinkedIn posts. It's working rather well.
 
-The importer requires a Linux host with Python and WP-CLI and access to an existing WordPress installation. See [deployment instructions](docs/deployment.md) for the private configuration, reverse proxy, worker timer and optional WordPress plugin that preserves dates when bulk publishing. Never put credentials or the state database in the repository.
+## Related projects
 
-Before enabling either Make schedule, verify the supplied blueprints against the actual LinkedIn connection and inspect text-only, single-image and multi-image drafts, reshares, organization links, and a retry. The bridge's batch request syntax is based on the [LinkedIn Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api) and [Images API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api). See the [Little text format](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format) for its mention grammar.
+[wp-static-archive](https://github.com/ulfben/wp-static-archive) - a tool for turning WordPress sites into self-contained static websites. Another project born out of wanting to preserve our institutional history without depending on the software or platforms it was originally published on.
