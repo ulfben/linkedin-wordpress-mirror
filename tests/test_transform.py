@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from linkedin_mirror.model import ImageRef, Post, parse_post
 from linkedin_mirror.page_titles import fetch_html, public_address
-from linkedin_mirror.transform import Attachment, image_extension, parse_little, render_post, resolve_link, resolve_url
+from linkedin_mirror.transform import Attachment, embed_youtube_links, image_extension, paragraph_block, parse_little, render_post, resolve_link, resolve_url, youtube_video_url
 
 
 ORG = "urn:li:organization:12345"
@@ -138,6 +138,45 @@ class TransformTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 fetch_html("https://example.test/", 1)
             connect.assert_not_called()
+
+    def test_youtube_links_render_as_native_embed_blocks(self):
+        post = parse_post(raw_post(commentary=("Watch the talk: https://youtu.be/Example0123?t=42\n\n"
+                                             "https://www.youtube.com/watch?v=Example0456&feature=youtu.be")), ORG)
+        _, html, _ = render_post(post, [], resolver=lambda url: url)
+        self.assertIn(paragraph_block("Watch the talk:"), html)
+        self.assertEqual(html.count("<!-- wp:embed "), 2)
+        self.assertIn('"url":"https://www.youtube.com/watch?v=Example0123\\u0026t=42"', html)
+        self.assertIn('"type":"video","providerNameSlug":"youtube","responsive":true', html)
+        self.assertIn('class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube wp-embed-aspect-16-9 wp-has-aspect-ratio"', html)
+        self.assertIn('<div class="wp-block-embed__wrapper">\nhttps://www.youtube.com/watch?v=Example0123&amp;t=42\n</div>', html)
+        self.assertNotIn("feature=youtu.be", html)
+
+    def test_resolved_youtube_links_and_inline_text(self):
+        short = "https://lnkd.in/test"
+        video = "https://www.youtube.com/watch?v=Example0123"
+        resolver = lambda url: (video, "Video title") if url == short else (url, url)
+        post = parse_post(raw_post(commentary=f"Watch here:\n{short}\n\nSee {short} to learn more."), ORG)
+        _, html, _ = render_post(post, [], resolver=resolver)
+        self.assertIn(paragraph_block("Watch here:"), html)
+        self.assertIn(paragraph_block(f'See <a href="{video}">Video title</a> to learn more.'), html)
+        self.assertEqual(html.count("<!-- wp:embed "), 2)
+        self.assertEqual(embed_youtube_links(html), html)
+
+    def test_existing_youtube_link_migration_preserves_other_blocks(self):
+        original = (paragraph_block('Watch now: <a href="https://www.youtube.com/watch?v=Example0123&amp;feature=youtu.be">Video</a>  ')
+                    + "\n\n" + paragraph_block('<a href="https://example.test/">Other link</a>'))
+        converted = embed_youtube_links(original)
+        self.assertIn(paragraph_block("Watch now:"), converted)
+        self.assertIn(paragraph_block('<a href="https://example.test/">Other link</a>'), converted)
+        self.assertEqual(converted.count("<!-- wp:embed "), 1)
+        self.assertEqual(embed_youtube_links(converted), converted)
+
+    def test_only_real_youtube_video_urls_become_embeds(self):
+        for url in ("https://youtube.com.evil.example/watch?v=Example0123", "https://youtube.com/@example",
+                    "https://www.youtube.com/watch?v=invalid", "https://person@youtube.com/watch?v=Example0123"):
+            self.assertIsNone(youtube_video_url(url))
+        self.assertEqual(youtube_video_url("https://www.youtube.com/shorts/Example0123"),
+                         "https://www.youtube.com/watch?v=Example0123")
 
     def test_full_size_linked_image_blocks_and_order(self):
         post = parse_post(raw_post(images=(IMAGE, "urn:li:image:ExampleB")), ORG)
