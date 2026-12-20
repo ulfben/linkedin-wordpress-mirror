@@ -1,4 +1,5 @@
-from io import BytesIO
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -85,7 +86,9 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.queue.status(), {"ready": 1})
         wp = FakeWordPress()
         wp.fail_once = True
-        process_one(self.queue, wp, self.root, downloader=fake_download)
+        with redirect_stdout(StringIO()) as log:
+            self.assertTrue(process_one(self.queue, wp, self.root, downloader=fake_download))
+        self.assertIn(f"Import of {URN} failed: RuntimeError", log.getvalue())
         self.assertEqual(len(wp.media), 2)
         self.assertEqual(len(wp.posts), 0)
         with self.queue.connect() as db:
