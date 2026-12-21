@@ -61,11 +61,9 @@ Once a post has been successfully imported, the importer retains its LinkedIn id
 
 You'll need:
 
-- A Linux host with Python 3.11 or later and WP-CLI.
-- An existing WordPress installation.
-- A LinkedIn account that administers the organisation page.
-- A Make account with a LinkedIn connection that can read that page's posts and images.
-- A TLS reverse proxy that can expose the receiver under a dedicated path.
+- A Linux server with Python 3.11 or later, WP-CLI and your WordPress site, behind HTTPS.
+- A Make account. The free plan is enough.
+- A LinkedIn account that is an admin of your organisation's page.
 
 The importer itself uses only the Python standard library.
 
