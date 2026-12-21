@@ -15,6 +15,12 @@ function lm_post_urn($urn) {
     return $urn;
 }
 
+function lm_pending_slug($urn) {
+    // Reserved placeholder for a draft this importer has started but not finished.
+    // It is derived from the URN so an interrupted insert can be recognised later.
+    return 'linkedin-mirror-pending-' . substr(hash('sha256', $urn), 0, 20);
+}
+
 function lm_find_post($urn, $slug) {
     global $wpdb;
     $urn = lm_post_urn($urn);
@@ -75,9 +81,19 @@ function lm_find_post($urn, $slug) {
         return ['id' => null, 'complete' => false];
     }
     $id = (int) $ids[0];
-    // A draft without our completion marker may be a half-written current
-    // import or a legacy attribution-only draft. Both need finishing.
-    $complete = get_post_status($id) !== 'draft' || get_post_meta($id, '_linkedin_mirror_complete', true) === '1';
+    $complete = true;
+    if (get_post_status($id) === 'draft') {
+        // Only a draft this importer can prove it started may still be
+        // unfinished: one carrying the reserved placeholder slug, or one from
+        // an older version carrying the source metadata but no completion
+        // marker. A draft found only by its final slug or attribution is a
+        // finished legacy import and must not be modified.
+        $name = get_post_field('post_name', $id);
+        $owned = $name === lm_pending_slug($urn)
+            || (get_post_meta($id, '_linkedin_mirror_source', true) === $urn
+                && get_post_meta($id, '_linkedin_mirror_complete', true) !== '1');
+        $complete = !$owned;
+    }
     return ['id' => $id, 'complete' => $complete];
 }
 
@@ -163,16 +179,16 @@ function lm_create_draft($input) {
     }
     $data = [
         'post_type' => 'post', 'post_status' => 'draft', 'post_author' => $author,
-        // WordPress generates the permalink from the final title when published.
         'post_title' => $input['title'], 'post_content' => $input['content'],
         'post_date_gmt' => $input['date_gmt'], 'post_date' => get_date_from_gmt($input['date_gmt']),
+        'post_name' => lm_pending_slug($urn),
         'meta_input' => ['_linkedin_mirror_source' => $urn],
     ];
     if ($existing['id']) {
+        // Keep the existing row; its placeholder (or, from an older version,
+        // its final slug) is replaced when the draft is marked complete.
         $data['ID'] = $existing['id'];
-        if (get_post_field('post_name', $existing['id']) === $input['slug']) {
-            $data['post_name'] = '';
-        }
+        unset($data['post_name']);
     }
     // The block editor treats identical publication and modification dates as
     // an unset ("Immediately") publication date for a draft.
@@ -207,8 +223,14 @@ function lm_create_draft($input) {
     if ((int) get_post_thumbnail_id($id) !== $featured) {
         lm_fail('Could not set WordPress featured image');
     }
-    update_post_meta($id, '_linkedin_mirror_complete', '1');
-    if (get_post_meta($id, '_linkedin_mirror_complete', true) !== '1') {
+    // The final slug is only assigned when the draft is finished, so a draft
+    // found by its real slug cannot be mistaken for unfinished importer work.
+    $done = wp_update_post(wp_slash([
+        'ID' => (int) $id,
+        'post_name' => $input['slug'],
+        'meta_input' => ['_linkedin_mirror_complete' => '1'],
+    ]), true);
+    if (is_wp_error($done) || !$done || get_post_meta($id, '_linkedin_mirror_complete', true) !== '1') {
         lm_fail('Could not mark LinkedIn draft complete');
     }
     return ['id' => (int) $id];

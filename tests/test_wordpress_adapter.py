@@ -31,7 +31,7 @@ class WordPressAdapterTests(unittest.TestCase):
         result.check_returncode()
         return json.loads(result.stdout.rsplit(JSON_MARKER, 1)[1])
 
-    def test_create_draft_leaves_slug_for_wordpress(self):
+    def test_create_draft_uses_a_placeholder_until_it_is_complete(self):
         for scenario in ("new", "legacy"):
             with self.subTest(scenario=scenario):
                 result = self.call(
@@ -50,11 +50,14 @@ class WordPressAdapterTests(unittest.TestCase):
     def test_find_post_after_slug_changed(self):
         self.assertEqual(self.call("existing", action="find_post"), {"id": 42, "complete": True})
 
-    def test_find_post_by_slug(self):
-        self.assertEqual(self.call("slug", action="find_post"), {"id": 42, "complete": False})
+    def test_find_post_by_slug_treats_a_finished_legacy_draft_as_complete(self):
+        self.assertEqual(self.call("slug", action="find_post"), {"id": 42, "complete": True})
 
-    def test_find_post_by_attribution_content(self):
-        self.assertEqual(self.call("content", action="find_post"), {"id": 42, "complete": False})
+    def test_find_post_by_attribution_content_treats_a_finished_legacy_draft_as_complete(self):
+        self.assertEqual(self.call("content", action="find_post"), {"id": 42, "complete": True})
+
+    def test_find_post_recognises_an_interrupted_insert(self):
+        self.assertEqual(self.call("interrupted", action="find_post"), {"id": 42, "complete": False})
 
     def test_find_post_treats_a_published_legacy_import_as_complete(self):
         self.assertEqual(self.call("published_legacy", action="find_post"), {"id": 42, "complete": True})
