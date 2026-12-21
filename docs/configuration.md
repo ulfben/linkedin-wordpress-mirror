@@ -1,7 +1,11 @@
 # Configuration
 
-The receiver and the worker read the same environment variables. In the
-service setup they come from `/etc/linkedin-mirror/environment`. For a manual
+Both processes read their settings from the environment. The receiver uses
+`LINKEDIN_ORGANIZATION_URN`, `MIRROR_TOKEN` and `MIRROR_STATE_DIR`; the
+worker uses `LINKEDIN_ORGANIZATION_URN`, `MIRROR_STATE_DIR`,
+`WORDPRESS_PATH`, `WORDPRESS_AUTHOR_ID`, `WORDPRESS_CATEGORY_ID`,
+`WORDPRESS_TAG_ID`, `WP_CLI` and `OMIT_TRAILING_PERSON_TAGS`. In the service
+setup they all come from `/etc/linkedin-mirror/environment`. For a manual
 run, export them in the shell first.
 
 | Variable | Required | Default | What it does |
