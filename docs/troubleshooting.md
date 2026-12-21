@@ -11,8 +11,9 @@ curl --fail --silent --show-error \
 ```
 
 `/status` returns the job counts under `counts`: `pending`, `ready`,
-`processing`, `imported` and `failed`. It also lists each failed job, with its
-URN, attempt count and error, under `failed`.
+`processing`, `imported`, `failed` and `blocked`. It also lists each failed
+or blocked job, with its URN, attempt count and error, under `failed` and
+`blocked`.
 `python -m linkedin_mirror status` prints the same response locally when the
 environment variables are set.
 
@@ -127,8 +128,15 @@ The receiver accepts only image URLs that are HTTPS, on port 443, on a
 `*.licdn.com` or `*.licdn-ei.com` host, and not already expired. LinkedIn
 must return the image with `status: AVAILABLE` and a `downloadUrl`. Images
 larger than 25 MiB are rejected. If LinkedIn reports the image as
-unavailable, the job keeps retrying; there is no separate failed state yet.
-Run the recovery scenario again after the image becomes available.
+unavailable on three separate runs, its job moves to `blocked` and stops
+asking for it. `/status` lists it under `blocked` with the image URN and
+LinkedIn's status. After the image becomes available, retry the job:
+
+```sh
+linkedin-wordpress-mirror retry urn:li:share:1234567890
+```
+
+The retry resets the image counter and asks for a fresh download URL.
 
 ## A duplicate post or attachment appears
 
