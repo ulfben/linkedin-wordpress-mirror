@@ -29,7 +29,7 @@ the change.
 `MIRROR_STATE_DIR` contains:
 
 - `queue.sqlite3` — the `jobs` and `images` tables. A job is `pending`,
-  `ready`, `processing`, `imported` or `failed`. Imported jobs keep their
+  `ready`, `processing`, `imported`, `failed` or `blocked`. Imported jobs keep their
   LinkedIn URN and WordPress post ID; their stored payload and image rows are
   removed, and signed download URLs are cleared. A failed job keeps its
   attempt count and a readable error, and is not picked up again until it is
@@ -48,15 +48,16 @@ directory's `700` mode keeps its files private in either case. Do not share
 the directory between users or services.
 
 The `status` command and the authenticated `/status` endpoint return the job
-counts under `counts` and list every failed job with its URN, attempt count and
-error under `failed`. To put a failed job back in the queue:
+counts under `counts` and list every failed or blocked job with its URN,
+attempt count and error under `failed` and `blocked`. To put one back in the
+queue:
 
 ```sh
 linkedin-wordpress-mirror retry urn:li:share:1234567890
 linkedin-wordpress-mirror retry --all
 ```
 
-Retrying resets the attempt count and clears the error.
+Retrying resets the attempt and image-unavailable counters and clears the error.
 
 Back up `queue.sqlite3` if you want to keep the record of imported posts.
 Deleting the state directory makes the importer forget which posts and

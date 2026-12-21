@@ -8,7 +8,7 @@ from urllib.parse import quote
 from .media import valid_download_url
 from .model import IMAGE_URN, parse_post
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_ATTEMPTS = 5
 RETRY_BASE = 60
 RETRY_CAP = 3600
@@ -16,7 +16,7 @@ RETRY_CAP = 3600
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed')),
+    state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed','blocked')),
     wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0
 );
@@ -24,15 +24,16 @@ CREATE TABLE IF NOT EXISTS images (
     post_urn TEXT NOT NULL REFERENCES jobs(urn) ON DELETE CASCADE,
     position INTEGER NOT NULL, urn TEXT NOT NULL, url TEXT, expires INTEGER,
     attachment_id INTEGER, attachment_url TEXT, alt_text TEXT,
+    unavailable_attempts INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (post_urn, position)
 );
 CREATE INDEX IF NOT EXISTS images_urn ON images(urn);
 """
 
-JOBS_V2 = """
-CREATE TABLE jobs_v2 (
+JOBS_V3 = """
+CREATE TABLE jobs_v3 (
     urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed')),
+    state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed','blocked')),
     wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0
 );
@@ -47,17 +48,33 @@ class Queue:
         with self.connect() as db:
             db.executescript(SCHEMA)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            jobs_sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()[0]
             if "attempts" not in columns:
-                db.execute("PRAGMA foreign_keys=OFF")
-                db.executescript(JOBS_V2)
-                db.execute("""
-                    INSERT INTO jobs_v2 (urn,payload,published_ms,state,wp_id,error,retry_at,attempts)
-                    SELECT urn,payload,published_ms,state,wp_id,error,retry_at,0 FROM jobs
-                """)
-                db.execute("DROP TABLE jobs")
-                db.execute("ALTER TABLE jobs_v2 RENAME TO jobs")
-                db.execute("PRAGMA foreign_keys=ON")
+                self._rebuild_jobs(db, keep_attempts=False)
+            elif "'blocked'" not in jobs_sql:
+                self._rebuild_jobs(db, keep_attempts=True)
+            image_columns = {row["name"] for row in db.execute("PRAGMA table_info(images)")}
+            if "unavailable_attempts" not in image_columns:
+                db.execute("ALTER TABLE images ADD COLUMN unavailable_attempts INTEGER NOT NULL DEFAULT 0")
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    @staticmethod
+    def _rebuild_jobs(db: sqlite3.Connection, *, keep_attempts: bool):
+        db.execute("PRAGMA foreign_keys=OFF")
+        db.executescript(JOBS_V3)
+        if keep_attempts:
+            db.execute("""
+                INSERT INTO jobs_v3 (urn,payload,published_ms,state,wp_id,error,retry_at,attempts)
+                SELECT urn,payload,published_ms,state,wp_id,error,retry_at,attempts FROM jobs
+            """)
+        else:
+            db.execute("""
+                INSERT INTO jobs_v3 (urn,payload,published_ms,state,wp_id,error,retry_at,attempts)
+                SELECT urn,payload,published_ms,state,wp_id,error,retry_at,0 FROM jobs
+            """)
+        db.execute("DROP TABLE jobs")
+        db.execute("ALTER TABLE jobs_v3 RENAME TO jobs")
+        db.execute("PRAGMA foreign_keys=ON")
 
     @contextmanager
     def connect(self):
@@ -215,6 +232,7 @@ class Queue:
                 if status != "AVAILABLE":
                     unavailable += 1
                     rejected.append({"id": urn, "reason": f"LinkedIn reported status {status or 'UNKNOWN'}"})
+                    self._count_unavailable_image(db, urn, status)
                     continue
                 url = image.get("downloadUrl")
                 expires = image.get("downloadUrlExpiresAt")
@@ -226,7 +244,7 @@ class Queue:
                 alt = image.get("altText")
                 cursor = db.execute(
                     """
-                    UPDATE images SET url=?, expires=?, alt_text=?
+                    UPDATE images SET url=?, expires=?, alt_text=?, unavailable_attempts=0
                     WHERE urn=? AND attachment_id IS NULL AND post_urn IN (
                         SELECT urn FROM jobs WHERE state IN ('pending','ready')
                     )
@@ -250,6 +268,28 @@ class Queue:
             "unavailable_images": unavailable + len(response.get("errors") or {}),
             "rejected": rejected,
         }
+
+    @staticmethod
+    def _count_unavailable_image(db: sqlite3.Connection, urn: str, status: object):
+        db.execute(
+            """
+            UPDATE images SET unavailable_attempts=unavailable_attempts+1
+            WHERE urn=? AND post_urn IN (SELECT urn FROM jobs WHERE state IN ('pending','ready'))
+        """,
+            (urn,),
+        )
+        rows = db.execute(
+            "SELECT DISTINCT post_urn FROM images WHERE urn=? AND unavailable_attempts>=3", (urn,)
+        ).fetchall()
+        reason = f"block image: {urn} is unavailable (LinkedIn status {status or 'UNKNOWN'})"
+        for row in rows:
+            db.execute(
+                """
+                UPDATE jobs SET state='blocked', error=?, retry_at=0
+                WHERE urn=? AND state IN ('pending','ready')
+            """,
+                (reason, row["post_urn"]),
+            )
 
     def claim(self):
         now = int(time.time())
@@ -308,9 +348,11 @@ class Queue:
         now = int(time.time())
         with self.connect() as db:
             if all:
-                rows = db.execute("SELECT urn FROM jobs WHERE state='failed' ORDER BY urn").fetchall()
+                rows = db.execute("SELECT urn FROM jobs WHERE state IN ('failed','blocked') ORDER BY urn").fetchall()
             else:
-                rows = db.execute("SELECT urn FROM jobs WHERE urn=? AND state='failed'", (urn,)).fetchall()
+                rows = db.execute(
+                    "SELECT urn FROM jobs WHERE urn=? AND state IN ('failed','blocked')", (urn,)
+                ).fetchall()
             urns = [row["urn"] for row in rows]
             if not urns:
                 if all:
@@ -320,6 +362,7 @@ class Queue:
                 "UPDATE jobs SET state='pending', attempts=0, error=NULL, retry_at=0 WHERE urn=?",
                 [(item,) for item in urns],
             )
+            db.executemany("UPDATE images SET unavailable_attempts=0 WHERE post_urn=?", [(item,) for item in urns])
             self._refresh(db, now)
             return len(urns)
 
@@ -338,4 +381,10 @@ class Queue:
                     "SELECT urn, attempts, error FROM jobs WHERE state='failed' ORDER BY urn"
                 ).fetchall()
             ]
-            return {"counts": counts, "failed": failed}
+            blocked = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT urn, attempts, error FROM jobs WHERE state='blocked' ORDER BY urn"
+                ).fetchall()
+            ]
+            return {"counts": counts, "failed": failed, "blocked": blocked}
