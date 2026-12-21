@@ -51,7 +51,8 @@ class DownloadImageTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def download(self, *results, limit=25 * 1024 * 1024):
-        with patch("linkedin_mirror.media.build_opener", return_value=FakeOpener(*results)):
+        opener = FakeOpener(*results)
+        with patch("linkedin_mirror.http.build_opener", return_value=opener):
             return download_image(URL, self.directory, limit=limit)
 
     def test_redirect_to_another_host_is_refused(self):

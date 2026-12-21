@@ -6,8 +6,8 @@ from http.client import HTTPException
 from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .http import request_without_redirects
 from .page_titles import PageHeadline, fetch_html
 from .text import URL_PATTERN, html_inline, html_text
 
@@ -34,15 +34,9 @@ def clean_url(value: str) -> str:
         return value
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def redirect_response(url: str, timeout: float) -> tuple[str | None, str]:
-    request = Request(url, headers={"User-Agent": "LinkedInWordPressMirror/0.1"})
     try:
-        with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+        with request_without_redirects(url, timeout) as response:
             return response.headers.get("Location"), response.read(256_000).decode("utf-8", "replace")
     except HTTPError as exc:
         with exc:
