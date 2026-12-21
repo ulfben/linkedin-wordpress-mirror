@@ -41,6 +41,7 @@ class ImageSupply:
 class ParsedImages:
     updates: list[ImageSupply]
     unavailable: list[tuple[str, object]]
+    transient: list[tuple[str, object]]
     rejected: list[dict]
     unavailable_count: int
     error_count: int
@@ -120,12 +121,28 @@ def parse_batch(response: dict, organization: str) -> ParsedBatch:
     return ParsedBatch(posts, skipped, rejected, not_found)
 
 
+def transient_image_status(status: object) -> bool:
+    """Return True when an image status asks us to retry later, not block."""
+    if status is None:
+        return True
+    if isinstance(status, bool):
+        return False
+    if not isinstance(status, (int, float, str)):
+        return False
+    try:
+        code = int(status)
+    except (TypeError, ValueError):
+        return False
+    return code == 429 or 500 <= code <= 599
+
+
 def parse_images(response: dict, now: int) -> ParsedImages:
     """Turn a LinkedIn images response into valid download URLs and rejections."""
     if not isinstance(response, dict) or not isinstance(response.get("results"), dict):
         raise ValueError("Expected a LinkedIn batch images response with results")
     updates = []
-    unavailable = []
+    unavailable: list[tuple[str, object]] = []
+    transient: list[tuple[str, object]] = []
     rejected = []
     unavailable_count = 0
     for urn, image in response["results"].items():
@@ -141,7 +158,8 @@ def parse_images(response: dict, now: int) -> ParsedImages:
         if status != "AVAILABLE":
             unavailable_count += 1
             rejected.append({"id": urn, "reason": f"LinkedIn reported status {status or 'UNKNOWN'}"})
-            unavailable.append((urn, status))
+            target = transient if transient_image_status(status) else unavailable
+            target.append((urn, status))
             continue
         url = image.get("downloadUrl")
         expires = image_expiry(image.get("downloadUrlExpiresAt"), now)
@@ -164,9 +182,10 @@ def parse_images(response: dict, now: int) -> ParsedImages:
         rejected.append({"id": str(urn), "reason": reason})
         if isinstance(urn, str) and IMAGE_URN.fullmatch(urn):
             # An image answered only in the error map is as unavailable as a
-            # non-AVAILABLE result, so it must count towards the same block.
-            unavailable.append((urn, status))
-    return ParsedImages(updates, unavailable, rejected, unavailable_count, len(errors))
+            # non-AVAILABLE result. Transient statuses defer instead of blocking.
+            target = transient if transient_image_status(status) else unavailable
+            target.append((urn, status))
+    return ParsedImages(updates, unavailable, transient, rejected, unavailable_count, len(errors))
 
 
 def image_expiry(value: object, now: int) -> int | None:
@@ -423,12 +442,44 @@ class Queue:
                 supplied += cursor.rowcount
             for urn, status in parsed.unavailable:
                 self._count_unavailable_image(db, urn, status)
+            for urn, status in parsed.transient:
+                self._defer_for_transient_image(db, urn, status, now)
             self._refresh(db, now)
+            self._clear_image_deferrals(db, now)
         return {
             "supplied_references": supplied,
             "unavailable_images": parsed.unavailable_count + parsed.error_count,
             "rejected": parsed.rejected,
         }
+
+    @staticmethod
+    def _defer_for_transient_image(db: sqlite3.Connection, urn: str, status: object, now: int):
+        reason = (
+            f"image: {urn} is temporarily unavailable (LinkedIn status {status if status is not None else 'UNKNOWN'})"
+        )
+        db.execute(
+            """
+            UPDATE jobs SET error=?, retry_at=MAX(retry_at, ?)
+            WHERE state IN ('pending','ready') AND urn IN (
+                SELECT post_urn FROM images
+                WHERE urn=? AND attachment_id IS NULL AND url IS NULL
+            )
+        """,
+            (reason, now + RETRY_BASE, urn),
+        )
+
+    @staticmethod
+    def _clear_image_deferrals(db: sqlite3.Connection, now: int):
+        db.execute(
+            """
+            UPDATE jobs SET error=NULL, retry_at=0
+            WHERE state='ready' AND retry_at>? AND NOT EXISTS (
+                SELECT 1 FROM images
+                WHERE post_urn=jobs.urn AND attachment_id IS NULL AND url IS NULL
+            )
+        """,
+            (now,),
+        )
 
     @staticmethod
     def _count_unavailable_image(db: sqlite3.Connection, urn: str, status: object):
