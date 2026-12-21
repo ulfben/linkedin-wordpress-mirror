@@ -133,7 +133,7 @@ class QueueTests(unittest.TestCase):
         wp.fail_once = True
         with redirect_stdout(StringIO()) as log:
             self.assertTrue(process_one(self.queue, wp, self.root, downloader=fake_download))
-        self.assertIn("create draft: RuntimeError: simulated WordPress failure", log.getvalue())
+        self.assertIn("import: RuntimeError: simulated WordPress failure", log.getvalue())
         self.assertEqual(len(wp.media), 2)
         self.assertEqual(len(wp.posts), 0)
         with self.queue.connect() as db:
@@ -157,6 +157,24 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(
             self.queue.prepare({"results": {}})["image_batches"], [{"ids_query": "List(urn%3Ali%3Aimage%3AExampleA)"}]
         )
+
+    def test_invalid_image_expiry_is_rejected_not_raised(self):
+        self.queue.prepare(batch(raw_post(images=(IMAGE,))))
+        now = int(time.time())
+
+        def response(expires):
+            image = image_batch()["results"][IMAGE]
+            image["downloadUrlExpiresAt"] = expires
+            return {"results": {IMAGE: image}}
+
+        for expires in (10**400, float("inf"), True, "tomorrow", (now + 10) * 1000, None):
+            with self.subTest(expires=expires):
+                result = self.queue.supply_images(response(expires))
+                self.assertEqual(result["unavailable_images"], 1)
+                self.assertEqual(
+                    result["rejected"],
+                    [{"id": IMAGE, "reason": "Image download URL is invalid or expired"}],
+                )
 
     def test_existing_wordpress_import_is_reused(self):
         self.queue.prepare(batch(raw_post()))
@@ -249,7 +267,7 @@ class QueueTests(unittest.TestCase):
             with self.queue.connect() as db:
                 job = db.execute("SELECT state, attempts, error, retry_at FROM jobs").fetchone()
                 self.assertEqual(job["attempts"], len(delays) + 1)
-                self.assertIn("create draft: RuntimeError: simulated WordPress failure", job["error"])
+                self.assertIn("import: RuntimeError: simulated WordPress failure", job["error"])
                 if job["attempts"] < 5:
                     self.assertIn(job["state"], ("pending", "ready"))
                     expected = expected_delays[len(delays)]
@@ -268,7 +286,7 @@ class QueueTests(unittest.TestCase):
                 {
                     "urn": URN,
                     "attempts": 5,
-                    "error": "create draft: RuntimeError: simulated WordPress failure",
+                    "error": "import: RuntimeError: simulated WordPress failure",
                 }
             ],
         )
@@ -532,13 +550,11 @@ class QueueTests(unittest.TestCase):
         wp.fail_once = True
         with redirect_stdout(StringIO()) as log:
             self.assertTrue(process_one(self.queue, wp, self.root))
-        self.assertIn(
-            f"Import of {URN} failed: create draft: RuntimeError: simulated WordPress failure", log.getvalue()
-        )
+        self.assertIn(f"Import of {URN} failed: import: RuntimeError: simulated WordPress failure", log.getvalue())
         self.assertEqual(self.counts(), {"ready": 1})
         with self.queue.connect() as db:
             job = db.execute("SELECT error, retry_at, attempts FROM jobs").fetchone()
-            self.assertEqual(job["error"], "create draft: RuntimeError: simulated WordPress failure")
+            self.assertEqual(job["error"], "import: RuntimeError: simulated WordPress failure")
             self.assertEqual(job["attempts"], 1)
             self.assertGreater(job["retry_at"], int(time.time()) + 30)
 
@@ -552,6 +568,6 @@ class QueueTests(unittest.TestCase):
         with self.queue.connect() as db:
             self.assertEqual(
                 db.execute("SELECT error FROM jobs").fetchone()[0],
-                "render post: ValueError: Imported images are incomplete or out of order",
+                "import: ValueError: Imported images are incomplete or out of order",
             )
         self.assertEqual(wp.posts, {})
