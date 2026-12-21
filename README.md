@@ -72,6 +72,8 @@ The repository includes:
 
 See the [deployment instructions](docs/deployment.md) for the full setup.
 
+The [roadmap](docs/roadmap.md) lists planned work.
+
 ## Tests
 
 Run the test suite:
