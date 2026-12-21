@@ -22,6 +22,54 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m unittest discover -s tests -v
 
+  wordpress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      db:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install PHP and WP-CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y php8.3-cli php8.3-mysql php8.3-gd php8.3-xml php8.3-mbstring php8.3-curl php8.3-zip
+          curl -fsSL -o /tmp/wp-cli.phar https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+          sudo install -m 0755 /tmp/wp-cli.phar /usr/local/bin/wp
+          wp --info
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+      - name: Install WordPress
+        env:
+          WP_PATH: ${{ runner.temp }}/wordpress
+        run: |
+          mkdir -p "$WP_PATH"
+          wp core download --path="$WP_PATH"
+          wp config create --path="$WP_PATH" --dbname=wordpress --dbuser=root \
+            --dbpass=root --dbhost=127.0.0.1:3306 --skip-check
+          wp core install --path="$WP_PATH" --url=http://localhost:8080 \
+            --title="Importer tests" --admin_user=admin \
+            --admin_password=not-a-secret --admin_email=admin@example.org --skip-email
+          mkdir -p "$WP_PATH/wp-content/uploads"
+      - name: WordPress integration tests
+        env:
+          WORDPRESS_TEST_PATH: ${{ runner.temp }}/wordpress
+        run: python -m unittest tests.test_wordpress_integration -v
+
   lint:
     runs-on: ubuntu-latest
     steps:

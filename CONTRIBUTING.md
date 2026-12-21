@@ -48,6 +48,30 @@ The blueprint check regenerates the Make blueprints and fails if the
 checked-in files change. If you changed a blueprint on purpose, run
 `python make/build_blueprints.py` and commit the result.
 
+## WordPress integration tests
+
+CI runs `tests/test_wordpress_integration.py` in a separate `wordpress` job
+against a disposable WordPress installation. The module needs a WordPress
+path in `WORDPRESS_TEST_PATH` and a working `wp` command. Without both it
+skips with that message, so the normal unit-test command keeps working on a
+machine without WordPress.
+
+To run the same module locally, with Docker:
+
+```sh
+tests/wordpress/run-local.sh
+```
+
+The script builds a small Ubuntu image, starts MariaDB inside it, installs
+WordPress, and runs the module against the real adapter. The first run needs
+network access to install packages and download WordPress, and later runs
+reuse the Docker layer cache. The container is removed when it exits.
+
+The module also installs a test mu-plugin that registers `[gallery]`. It
+checks that imported text and link addresses cannot invoke that shortcode,
+as well as draft creation, media reuse, duplicate lookup and attachment
+identity.
+
 ## Pull requests
 
 Each pull request should make one focused change and keep CI green. Fixes
