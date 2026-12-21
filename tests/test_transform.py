@@ -74,6 +74,17 @@ class TransformTests(unittest.TestCase):
         self.assertIsNone(featured)
         self.assertNotIn("\\n", html)
 
+    def test_square_brackets_in_text_and_labels_are_not_shortcodes(self):
+        commentary = r"Try [gallery] with @[\[Alice\]](urn:li:person:friend) at https://example.test/[x]"
+        post = parse_post(raw_post(commentary=commentary), ORG)
+        _, html, _ = render_post(post, [], resolver=lambda url: (url, "A [page]"))
+        self.assertIn("Try &#91;gallery&#93;", html)
+        self.assertIn("Alice", html)
+        self.assertIn("&#91;Alice&#93;", html)
+        self.assertIn("A &#91;page&#93;", html)
+        self.assertIn('href="https://example.test/[x]"', html)
+        self.assertNotIn("Try [gallery]", html)
+
     def test_organization_links_and_person_tag_omission(self):
         commentary = (
             "Organized by @[Science & Games](urn:li:organization:123) and @[Alex Example](urn:li:person:friend).\n\n"

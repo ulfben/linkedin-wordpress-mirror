@@ -76,16 +76,13 @@ run the receiver or worker as root.
 
 Post text, links, image alt text and fetched page titles are data from
 another service. The importer does not execute remote HTML or JavaScript.
-It escapes text for HTML, resolves links, builds WordPress blocks and imports
-images as media files. Treat every imported draft as untrusted until you have
-reviewed it.
+It escapes text for HTML, writes square brackets in text and link labels as
+HTML entities so they cannot become WordPress shortcodes, resolves links,
+builds WordPress blocks and imports images as media files. Treat every
+imported draft as untrusted until you have reviewed it.
 
-Two current limits matter:
+One current limit matters:
 
-- WordPress shortcode syntax in post text is not stripped. A post containing
-  square-bracket shortcode syntax can be interpreted by WordPress when the
-  draft is rendered or published. Review drafts before publishing, and do
-  not publish imported content unreviewed.
 - A page title comes from a remote page. It is escaped when rendered, but the
   page itself is controlled by whoever owns the link.
 
