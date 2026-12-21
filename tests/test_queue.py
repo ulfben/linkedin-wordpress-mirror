@@ -167,7 +167,7 @@ class QueueTests(unittest.TestCase):
             image["downloadUrlExpiresAt"] = expires
             return {"results": {IMAGE: image}}
 
-        for expires in (10**400, float("inf"), True, "tomorrow", (now + 10) * 1000, None):
+        for expires in (10**400, float("inf"), True, "tomorrow", (now + 10) * 1000, (now + 400 * 86400) * 1000):
             with self.subTest(expires=expires):
                 result = self.queue.supply_images(response(expires))
                 self.assertEqual(result["unavailable_images"], 1)
@@ -175,6 +175,18 @@ class QueueTests(unittest.TestCase):
                     result["rejected"],
                     [{"id": IMAGE, "reason": "Image download URL is invalid or expired"}],
                 )
+
+    def test_long_lived_or_missing_image_expiry_is_accepted(self):
+        now = int(time.time())
+        for expires in ((now + 60 * 86400) * 1000, None):
+            with self.subTest(expires=expires):
+                queue = Queue(self.root / f"expiry-{expires}.sqlite3", ORG)
+                queue.prepare(batch(raw_post(images=(IMAGE,))))
+                image = image_batch()["results"][IMAGE]
+                image["downloadUrlExpiresAt"] = expires
+                result = queue.supply_images({"results": {IMAGE: image}})
+                self.assertEqual(result["rejected"], [])
+                self.assertEqual(result["supplied_references"], 1)
 
     def test_existing_wordpress_import_is_reused(self):
         self.queue.prepare(batch(raw_post()))
