@@ -212,7 +212,25 @@ sudo journalctl -u linkedin-mirror-worker.service
 
 For a local development receiver without Gunicorn, use `python -m linkedin_mirror serve`. The built-in receiver binds to loopback and is intended for development. `python -m linkedin_mirror status` shows job counts. The authenticated `/status` endpoint returns the same counts.
 
-When updating an installed service, pause the worker timer and let an active worker finish before stopping the receiver. Replace the application checkout with the tested version, preserve the environment and state directory, and restart both services. Check `/status` and the worker's next timer run before resuming imports.
+### Update the application
+
+Pause the worker timer and let an active worker finish before stopping the
+receiver. Replace the application checkout with the tested version, preserve
+the environment and state directory, and restart both services. Check
+`/status` and the worker's next timer run before resuming imports.
+
+```sh
+sudo systemctl stop linkedin-mirror-worker.timer
+sudo systemctl status linkedin-mirror-worker.service
+sudo systemctl stop linkedin-mirror-receiver.service
+sudo -u linkedin-mirror -H git -C /opt/linkedin-mirror pull --ff-only
+sudo -u linkedin-mirror -H /opt/linkedin-mirror/.venv/bin/pip install \
+  --editable /opt/linkedin-mirror gunicorn
+sudo systemctl start linkedin-mirror-receiver.service
+sudo systemctl start linkedin-mirror-worker.timer
+```
+
+Check `/status` after the restart, then let the timer run the worker again.
 
 ### Preserve dates when publishing drafts
 
@@ -224,6 +242,42 @@ wp --path=/var/www/example/public_html plugin activate linkedin-mirror-dates
 ```
 
 The plugin preserves dates on imports pending review too. If you want to use a different historical date, save that date on the draft before publishing. Other posts and subsequent edits to published imports retain normal WordPress behavior.
+
+### Uninstall
+
+1. Stop and disable the receiver and the timer:
+
+   ```sh
+   sudo systemctl disable --now linkedin-mirror-worker.timer
+   sudo systemctl stop linkedin-mirror-receiver.service
+   sudo rm /etc/systemd/system/linkedin-mirror-receiver.service \
+     /etc/systemd/system/linkedin-mirror-worker.service \
+     /etc/systemd/system/linkedin-mirror-worker.timer
+   sudo systemctl daemon-reload
+   ```
+
+2. Deactivate the dates plugin if it is installed:
+
+   ```sh
+   wp --path=/var/www/example/public_html plugin deactivate linkedin-mirror-dates
+   ```
+
+3. Decide what to keep. The imported drafts and media are ordinary WordPress
+   content and are not removed by the importer. The state directory holds the
+   queue history; deleting it makes the importer forget which posts and
+   attachments it has already created. The environment file holds the bridge
+   token.
+
+4. Remove the files and the service user when you no longer need them:
+
+   ```sh
+   sudo rm -r /opt/linkedin-mirror /var/lib/linkedin-mirror \
+     /etc/linkedin-mirror
+   sudo userdel linkedin-mirror
+   ```
+
+5. Delete or disable the Make scenarios and the LinkedIn app or connection if
+   they are no longer used.
 
 ## 3. Configure Make and LinkedIn
 
