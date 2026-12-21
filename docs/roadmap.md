@@ -112,8 +112,9 @@ import.
       become a WordPress shortcode.
 - [ ] Pull-request CI runs once, and Dependabot also updates the Python
       development dependencies.
-- [ ] Links to error pages, such as closed job ads, show their address
+- [x] Links to error pages, such as closed job ads, show their address
       instead of the error page's title.
+      [#33](https://github.com/ulfben/linkedin-wordpress-mirror/pull/33)
 
 ## 6. Tests against a real WordPress
 
