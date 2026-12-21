@@ -29,6 +29,9 @@ OMIT_TRAILING_PERSON_TAGS=true
 
 Replace every site-specific value. A category or tag ID of zero leaves the corresponding taxonomy to the site's defaults. The author ID must be an existing WordPress user. `OMIT_TRAILING_PERSON_TAGS=false` preserves standalone person tag lists.
 
+See [Configuration](configuration.md) for every environment variable and for
+what lives in the state directory.
+
 ## 2. Run the receiver and worker
 
 Run the WSGI application bound only to localhost. With the above variables in its environment, the receiver command is:

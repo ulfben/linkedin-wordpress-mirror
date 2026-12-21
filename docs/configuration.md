@@ -1,0 +1,44 @@
+# Configuration
+
+The receiver and the worker read the same environment variables. In the
+service setup they come from `/etc/linkedin-mirror/environment`. For a manual
+run, export them in the shell first.
+
+| Variable | Required | Default | What it does |
+|---|---|---|---|
+| `LINKEDIN_ORGANIZATION_URN` | Yes | None | The organisation whose posts are imported, in the form `urn:li:organization:<number>`. The receiver refuses to start if the value does not match that form. |
+| `MIRROR_TOKEN` | Yes | None | The bearer token that Make must send to `/prepare`, `/images` and `/status`. The receiver refuses to start if it is shorter than 32 characters. Generate it with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. |
+| `MIRROR_STATE_DIR` | Yes | None | The directory for the queue, the worker lock and temporary image downloads. See [State directory](#state-directory). |
+| `WORDPRESS_PATH` | Yes | None | The WordPress installation root. WP-CLI receives it as `--path`. |
+| `WORDPRESS_AUTHOR_ID` | Yes | None | The numeric ID of an existing WordPress user who becomes the author of each imported draft. |
+| `WORDPRESS_CATEGORY_ID` | No | `0` | A numeric category ID for imported drafts. `0` leaves the category unset. A non-zero value must be an existing category. |
+| `WORDPRESS_TAG_ID` | No | `0` | A numeric tag ID for imported drafts. `0` leaves the tag unset. A non-zero value must be an existing tag. |
+| `WP_CLI` | No | `wp` | The WP-CLI executable. Set an absolute path if the service user's `PATH` does not contain `wp`. |
+| `OMIT_TRAILING_PERSON_TAGS` | No | `true` | When true, a standalone final paragraph that contains only person mentions is omitted. Only the value `false` (case does not matter) keeps those paragraphs. Any other value is treated as true. |
+
+All values are read when the receiver or worker starts. After changing the
+environment file, restart the receiver and let the next worker run pick up
+the change.
+
+## State directory
+
+`MIRROR_STATE_DIR` contains:
+
+- `queue.sqlite3` — the `jobs` and `images` tables. A job is `pending`,
+  `ready`, `processing` or `imported`. Imported jobs keep their LinkedIn URN
+  and WordPress post ID; their stored payload and image rows are removed, and
+  signed download URLs are cleared.
+- `worker.lock` — an exclusive Linux `flock` that stops two workers importing
+  at the same time.
+- Temporary directories for image downloads. They are removed after an
+  import finishes and can remain after a killed process.
+
+The code creates the directory if it is missing, but it does not set the
+directory or database permissions. Create it with mode `700`, owned by the
+service user, and use `UMask=0077` in both systemd units so new files stay
+private. Do not share the directory between users or services.
+
+Back up `queue.sqlite3` if you want to keep the record of imported posts.
+Deleting the state directory makes the importer forget which posts and
+attachments it has already created; it can then find existing posts again by
+their source metadata or slug, but the queue history is lost.
