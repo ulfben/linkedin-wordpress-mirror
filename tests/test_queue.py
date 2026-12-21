@@ -98,6 +98,15 @@ class QueueTests(unittest.TestCase):
     def counts(self):
         return self.queue.status()["counts"]
 
+    def test_state_directory_and_database_are_private_whatever_the_umask(self):
+        previous = os.umask(0)
+        try:
+            queue = Queue(self.root / "state" / "queue.sqlite3", ORG)
+        finally:
+            os.umask(previous)
+        self.assertEqual(queue.path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(queue.path.stat().st_mode & 0o777, 0o600)
+
     def test_text_only_draft_and_dedup(self):
         self.assertEqual(self.queue.prepare(batch(raw_post()))["image_batches"], [])
         self.assertEqual(self.counts(), {"ready": 1})

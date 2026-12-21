@@ -39,9 +39,9 @@ the change.
 - Temporary directories for image downloads. They are removed after an
   import finishes and can remain after a killed process.
 
-The code creates the directory if it is missing, but it does not set the
-directory or database permissions. Create it with mode `700`, owned by the
-service user. Use `UMask=0077` in the receiver unit so new files stay
+The queue creates the directory with mode `700` and `queue.sqlite3` with
+mode `600`, whatever umask it inherits. Keep the directory owned by the
+service user. Use `UMask=0077` in the receiver unit so other files stay
 private. The worker uses `UMask=0027`, because the media files it creates
 under `wp-content/uploads` must be readable by the web server; the state
 directory's `700` mode keeps its files private in either case. Do not share

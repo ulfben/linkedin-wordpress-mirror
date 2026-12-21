@@ -68,7 +68,8 @@ Each fix comes with a test that fails without it.
 - [x] A busy queue returns "try again", and a server error is no longer
       reported as invalid JSON.
       [#12](https://github.com/ulfben/linkedin-wordpress-mirror/pull/12)
-- [ ] The state directory and database are private whatever the umask.
+- [x] The state directory and database are private whatever the umask.
+      [#13](https://github.com/ulfben/linkedin-wordpress-mirror/pull/13)
 - [ ] Fetching page titles refuses every form of internal address,
       including IPv6 transition addresses.
 - [ ] Each shortened link gets its own time limit, so a post with many links
