@@ -13,7 +13,7 @@ It's currently running at the Department of Game Design at Uppsala University, w
 ## What it does
 
 - Imports original public posts from your organisation, skipping reshares.
-- Preserves text, paragraphs, line breaks, hashtags and organisation mentions.
+- Preserves text, paragraphs, line breaks, hashtags and organisation mentions, with square brackets escaped so imported text can't become a WordPress shortcode.
 - Resolves shortened links, retrieves descriptive page titles and strips tracking parameters.
 - Turns YouTube links into native, responsive WordPress embeds.
 - Downloads images into the WordPress Media Library, preserving their order and using the first as the featured image.

@@ -77,14 +77,19 @@ def render_tokens(tokens: list[str | Mention], resolver) -> str:
             parts.append("<br />".join(linkify(line, resolver) for line in token.split("\n")))
         elif ORGANIZATION_URN.fullmatch(token.urn):
             organization_id = token.urn.rsplit(":", 1)[1]
-            parts.append(f'<a href="https://www.linkedin.com/company/{organization_id}/">{html_text(token.text)}</a>')
+            parts.append(f'<a href="https://www.linkedin.com/company/{organization_id}/">{html_inline(token.text)}</a>')
         else:
-            parts.append(html_text(token.text))
+            parts.append(html_inline(token.text))
     return "".join(parts)
 
 
 def html_text(value: str) -> str:
     return escape(value, quote=True).replace("&#x27;", "&#39;")
+
+
+def html_inline(value: str) -> str:
+    """Text for HTML content: square brackets must not become a shortcode."""
+    return html_text(value).replace("[", "&#91;").replace("]", "&#93;")
 
 
 def clean_url(value: str) -> str:
@@ -223,12 +228,12 @@ def linkify(line: str, resolver=resolve_link) -> str:
             url = url[:-1]
         if not url:
             continue
-        parts.append(html_text(line[cursor : match.start()]))
+        parts.append(html_inline(line[cursor : match.start()]))
         resolved = resolver(url)
         destination, label = (resolved, url) if isinstance(resolved, str) else resolved
-        parts.append(f'<a href="{html_text(destination)}">{html_text(label)}</a>{html_text(trailing)}')
+        parts.append(f'<a href="{html_text(destination)}">{html_inline(label)}</a>{html_inline(trailing)}')
         cursor = match.end()
-    parts.append(html_text(line[cursor:]))
+    parts.append(html_inline(line[cursor:]))
     return "".join(parts)
 
 
@@ -263,7 +268,7 @@ def youtube_embed_block(url: str) -> str:
     return (
         f"<!-- wp:embed {serialized} -->\n"
         f'<figure class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube {aspect}">'
-        f'<div class="wp-block-embed__wrapper">\n{html_text(url)}\n</div></figure>\n<!-- /wp:embed -->'
+        f'<div class="wp-block-embed__wrapper">\n{html_inline(url)}\n</div></figure>\n<!-- /wp:embed -->'
     )
 
 
