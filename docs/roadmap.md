@@ -52,8 +52,9 @@ Each fix comes with a test that fails without it.
 - [x] A post LinkedIn can't return, or one with unexpected metadata, no
       longer blocks the other posts in its batch.
       [#6](https://github.com/ulfben/linkedin-wordpress-mirror/pull/6)
-- [ ] A job that keeps failing stops being retried, and its error says what
+- [x] A job that keeps failing stops being retried, and its error says what
       went wrong.
+      [#7](https://github.com/ulfben/linkedin-wordpress-mirror/pull/7)
 - [ ] An image that is permanently unavailable no longer leaves its post
       pending without explanation.
 - [ ] Square brackets in post text can't become WordPress shortcodes.

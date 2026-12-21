@@ -1,12 +1,16 @@
 import json
+import os
+import sqlite3
+import sys
 import time
 import unittest
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from linkedin_mirror.__main__ import build_app
+from linkedin_mirror.__main__ import build_app, main
 from linkedin_mirror.media import valid_download_url
 from linkedin_mirror.queue import Queue
 from linkedin_mirror.transform import Attachment
@@ -55,6 +59,7 @@ class FakeWordPress:
         self.posts = {}
         self.media = {}
         self.fail_once = False
+        self.fail_always = False
 
     def find_post(self, post):
         return self.posts.get(post.urn)
@@ -68,7 +73,7 @@ class FakeWordPress:
         return attachment
 
     def create_draft(self, post, title, content, featured):
-        if self.fail_once:
+        if self.fail_once or self.fail_always:
             self.fail_once = False
             raise RuntimeError("simulated WordPress failure")
         self.posts[post.urn] = 1000 + len(self.posts)
@@ -90,13 +95,16 @@ class QueueTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def counts(self):
+        return self.queue.status()["counts"]
+
     def test_text_only_draft_and_dedup(self):
         self.assertEqual(self.queue.prepare(batch(raw_post()))["image_batches"], [])
-        self.assertEqual(self.queue.status(), {"ready": 1})
+        self.assertEqual(self.counts(), {"ready": 1})
         wp = FakeWordPress()
         self.assertTrue(process_one(self.queue, wp, self.root, downloader=fake_download))
         self.assertEqual(len(wp.posts), 1)
-        self.assertEqual(self.queue.status(), {"imported": 1})
+        self.assertEqual(self.counts(), {"imported": 1})
         self.assertEqual(self.queue.prepare(batch(raw_post()))["duplicates"], 1)
         self.assertFalse(process_one(self.queue, wp, self.root))
         with self.queue.connect() as db:
@@ -109,14 +117,14 @@ class QueueTests(unittest.TestCase):
             prepared["image_batches"], [{"ids_query": "List(urn%3Ali%3Aimage%3AExampleA,urn%3Ali%3Aimage%3AExampleB)"}]
         )
         self.queue.supply_images(image_batch(IMAGE))
-        self.assertEqual(self.queue.status(), {"pending": 1})
+        self.assertEqual(self.counts(), {"pending": 1})
         self.queue.supply_images(image_batch(second))
-        self.assertEqual(self.queue.status(), {"ready": 1})
+        self.assertEqual(self.counts(), {"ready": 1})
         wp = FakeWordPress()
         wp.fail_once = True
         with redirect_stdout(StringIO()) as log:
             self.assertTrue(process_one(self.queue, wp, self.root, downloader=fake_download))
-        self.assertIn(f"Import of {URN} failed: RuntimeError", log.getvalue())
+        self.assertIn("create draft: RuntimeError: simulated WordPress failure", log.getvalue())
         self.assertEqual(len(wp.media), 2)
         self.assertEqual(len(wp.posts), 0)
         with self.queue.connect() as db:
@@ -133,7 +141,7 @@ class QueueTests(unittest.TestCase):
         self.queue.supply_images(image_batch())
         self.assertIsNotNone(self.queue.claim())
         self.queue.recover()
-        self.assertEqual(self.queue.status(), {"ready": 1})
+        self.assertEqual(self.counts(), {"ready": 1})
         with self.queue.connect() as db:
             db.execute("UPDATE images SET expires=0")
         self.assertIsNone(self.queue.claim())
@@ -174,7 +182,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(prepared["accepted"], 1)
         self.assertEqual(prepared["not_found"], [bad])
         self.assertEqual(prepared["rejected"], [{"id": bad, "reason": "LinkedIn reported status 404"}])
-        self.assertEqual(self.queue.status(), {"ready": 1})
+        self.assertEqual(self.counts(), {"ready": 1})
 
     def test_malformed_result_key_is_rejected_without_blocking_the_batch(self):
         bad = BAD
@@ -190,7 +198,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(prepared["accepted"], 2)
         self.assertEqual(prepared["skipped"], 0)
         self.assertEqual(prepared["rejected"], [])
-        self.assertEqual(self.queue.status(), {"ready": 2})
+        self.assertEqual(self.counts(), {"ready": 2})
 
     def test_malformed_image_result_is_rejected_without_losing_valid_updates(self):
         self.queue.prepare(batch(raw_post(images=(IMAGE,))))
@@ -200,23 +208,172 @@ class QueueTests(unittest.TestCase):
         )
         self.assertEqual(result["supplied_references"], 1)
         self.assertEqual(result["rejected"], [{"id": "urn:li:image:Bad", "reason": "Image result is invalid"}])
-        self.assertEqual(self.queue.status(), {"ready": 1})
+        self.assertEqual(self.counts(), {"ready": 1})
         with self.queue.connect() as db:
             self.assertIsNotNone(db.execute("SELECT url FROM images WHERE urn=?", (IMAGE,)).fetchone()[0])
+
+    def test_failures_back_off_then_stop_in_failed_state(self):
+        self.queue.prepare(batch(raw_post()))
+        wp = FakeWordPress()
+        wp.fail_always = True
+        expected_delays = [60, 120, 240, 480]
+        delays = []
+        for _ in range(5):
+            before = int(time.time())
+            with redirect_stdout(StringIO()):
+                self.assertTrue(process_one(self.queue, wp, self.root))
+            after = int(time.time())
+            with self.queue.connect() as db:
+                job = db.execute("SELECT state, attempts, error, retry_at FROM jobs").fetchone()
+                self.assertEqual(job["attempts"], len(delays) + 1)
+                self.assertIn("create draft: RuntimeError: simulated WordPress failure", job["error"])
+                if job["attempts"] < 5:
+                    self.assertIn(job["state"], ("pending", "ready"))
+                    expected = expected_delays[len(delays)]
+                    self.assertGreaterEqual(job["retry_at"], before + expected)
+                    self.assertLessEqual(job["retry_at"], after + expected)
+                    delays.append(job["retry_at"] - before)
+                    db.execute("UPDATE jobs SET retry_at=0")
+        self.assertEqual(job["state"], "failed")
+        self.assertEqual(job["retry_at"], 0)
+        self.assertEqual(len(delays), 4)
+        status = self.queue.status()
+        self.assertEqual(status["counts"], {"failed": 1})
+        self.assertEqual(
+            status["failed"],
+            [
+                {
+                    "urn": URN,
+                    "attempts": 5,
+                    "error": "create draft: RuntimeError: simulated WordPress failure",
+                }
+            ],
+        )
+
+    def test_retry_puts_a_failed_job_back_in_the_queue(self):
+        self.queue.prepare(batch(raw_post()))
+        wp = FakeWordPress()
+        wp.fail_always = True
+        for _ in range(5):
+            with redirect_stdout(StringIO()):
+                process_one(self.queue, wp, self.root)
+            with self.queue.connect() as db:
+                db.execute("UPDATE jobs SET retry_at=0")
+        self.assertEqual(self.counts(), {"failed": 1})
+        self.assertEqual(self.queue.retry(URN), 1)
+        with self.queue.connect() as db:
+            job = db.execute("SELECT state, attempts, error, retry_at FROM jobs").fetchone()
+            self.assertEqual((job["state"], job["attempts"], job["error"], job["retry_at"]), ("ready", 0, None, 0))
+        self.assertEqual(self.queue.retry(all=True), 0)
+        with self.assertRaises(ValueError):
+            self.queue.retry("urn:li:share:999")
+        wp.fail_always = False
+        self.assertTrue(process_one(self.queue, wp, self.root))
+        self.assertEqual(self.counts(), {"imported": 1})
+
+    def test_retry_command_resets_a_failed_job(self):
+        state = self.root / "state"
+        state.mkdir()
+        queue = Queue(state / "queue.sqlite3", ORG)
+        queue.prepare(batch(raw_post()))
+        wp = FakeWordPress()
+        wp.fail_always = True
+        for _ in range(5):
+            with redirect_stdout(StringIO()):
+                process_one(queue, wp, self.root)
+            with queue.connect() as db:
+                db.execute("UPDATE jobs SET retry_at=0")
+        with (
+            patch.dict(
+                os.environ,
+                {"MIRROR_STATE_DIR": str(state), "LINKEDIN_ORGANIZATION_URN": ORG},
+                clear=False,
+            ),
+            patch.object(sys, "argv", ["linkedin-wordpress-mirror", "retry", URN]),
+            redirect_stdout(StringIO()) as out,
+        ):
+            main()
+        self.assertIn("Retried 1 job(s)", out.getvalue())
+        self.assertEqual(queue.status()["counts"], {"ready": 1})
+
+    def test_reshare_or_missing_payload_fails_once_without_retrying(self):
+        self.queue.prepare(batch(raw_post()))
+        with self.queue.connect() as db:
+            payload = json.loads(db.execute("SELECT payload FROM jobs").fetchone()[0])
+            payload["reshareContext"] = {"parent": "urn:li:share:5"}
+            db.execute("UPDATE jobs SET payload=?", (json.dumps(payload),))
+        with redirect_stdout(StringIO()) as log:
+            self.assertTrue(process_one(self.queue, FakeWordPress(), self.root))
+        self.assertIn("post became a reshare", log.getvalue())
+        with self.queue.connect() as db:
+            job = db.execute("SELECT state, attempts, error, retry_at FROM jobs").fetchone()
+            self.assertEqual((job["state"], job["attempts"], job["retry_at"]), ("failed", 1, 0))
+            self.assertEqual(job["error"], "parse stored post: post became a reshare")
+
+        self.queue.retry(URN)
+        with self.queue.connect() as db:
+            db.execute("UPDATE jobs SET payload=NULL")
+        with redirect_stdout(StringIO()) as log:
+            self.assertTrue(process_one(self.queue, FakeWordPress(), self.root))
+        self.assertIn("stored LinkedIn post payload is empty", log.getvalue())
+        with self.queue.connect() as db:
+            job = db.execute("SELECT state, attempts, error FROM jobs").fetchone()
+            self.assertEqual((job["state"], job["attempts"]), ("failed", 1))
+            self.assertEqual(job["error"], "parse stored post: stored LinkedIn post payload is empty")
+
+    def test_opens_and_migrates_the_current_production_schema(self):
+        legacy = """
+        CREATE TABLE jobs (
+            urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported')),
+            wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE images (
+            post_urn TEXT NOT NULL REFERENCES jobs(urn) ON DELETE CASCADE,
+            position INTEGER NOT NULL, urn TEXT NOT NULL, url TEXT, expires INTEGER,
+            attachment_id INTEGER, attachment_url TEXT, alt_text TEXT,
+            PRIMARY KEY (post_urn, position)
+        );
+        CREATE INDEX images_urn ON images(urn);
+        """
+        path = self.root / "legacy.sqlite3"
+        db = sqlite3.connect(path)
+        db.executescript(legacy)
+        db.execute(
+            "INSERT INTO jobs (urn,payload,published_ms,state,error,retry_at) VALUES (?,?,?,?,?,?)",
+            (URN, json.dumps(raw_post(images=(IMAGE,))), 1669550430000, "pending", None, 0),
+        )
+        db.execute(
+            "INSERT INTO images (post_urn,position,urn,url,expires) VALUES (?,?,?,?,?)",
+            (URN, 1, IMAGE, "https://media.licdn.com/example.jpg?signature=x", int(time.time()) + 600),
+        )
+        db.commit()
+        db.close()
+
+        queue = Queue(path, ORG)
+        with queue.connect() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            job = db.execute("SELECT state, attempts, error FROM jobs").fetchone()
+            self.assertEqual((job["state"], job["attempts"], job["error"]), ("pending", 0, None))
+            image = db.execute("SELECT urn, position FROM images").fetchone()
+            self.assertEqual((image["urn"], image["position"]), (IMAGE, 1))
+        self.assertEqual(queue.status()["counts"], {"pending": 1})
+        self.assertEqual(queue.prepare({"results": {}})["image_batches"], [])
+        self.assertEqual(queue.status()["counts"], {"ready": 1})
 
     def test_authenticated_bridge(self):
         token = "x" * 32
         app = build_app(self.queue, token)
         self.assertEqual(bridge_call(app, "wrong", "POST", "/prepare", batch(raw_post()))[0], "401 Unauthorized")
-        self.assertEqual(self.queue.status(), {})
+        self.assertEqual(self.counts(), {})
         self.assertEqual(bridge_call(app, token, "POST", "/prepare", batch(raw_post()))[1]["accepted"], 1)
 
     def test_bridge_endpoints_and_errors(self):
         token = "x" * 32
         app = build_app(self.queue, token)
-        self.assertEqual(bridge_call(app, token, "GET", "/status"), ("200 OK", {}))
+        self.assertEqual(bridge_call(app, token, "GET", "/status"), ("200 OK", {"counts": {}, "failed": []}))
         self.queue.prepare(batch(raw_post()))
-        self.assertEqual(bridge_call(app, token, "GET", "/status"), ("200 OK", {"ready": 1}))
+        self.assertEqual(bridge_call(app, token, "GET", "/status"), ("200 OK", {"counts": {"ready": 1}, "failed": []}))
         self.assertEqual(bridge_call(app, token, "GET", "/missing")[0], "404 Not Found")
         self.assertEqual(
             bridge_call(app, token, "POST", "/prepare", batch(raw_post()), content_type="text/plain")[0],
@@ -232,11 +389,11 @@ class QueueTests(unittest.TestCase):
         )
 
     def test_queue_status_and_finish(self):
-        self.assertEqual(self.queue.status(), {})
+        self.assertEqual(self.counts(), {})
         self.queue.prepare(batch(raw_post(images=(IMAGE,))))
-        self.assertEqual(self.queue.status(), {"pending": 1})
+        self.assertEqual(self.counts(), {"pending": 1})
         self.queue.finish(URN, 77)
-        self.assertEqual(self.queue.status(), {"imported": 1})
+        self.assertEqual(self.counts(), {"imported": 1})
         with self.queue.connect() as db:
             job = db.execute("SELECT wp_id, payload FROM jobs").fetchone()
             self.assertEqual(job["wp_id"], 77)
@@ -249,12 +406,15 @@ class QueueTests(unittest.TestCase):
         wp.fail_once = True
         with redirect_stdout(StringIO()) as log:
             self.assertTrue(process_one(self.queue, wp, self.root))
-        self.assertIn(f"Import of {URN} failed: RuntimeError", log.getvalue())
-        self.assertEqual(self.queue.status(), {"ready": 1})
+        self.assertIn(
+            f"Import of {URN} failed: create draft: RuntimeError: simulated WordPress failure", log.getvalue()
+        )
+        self.assertEqual(self.counts(), {"ready": 1})
         with self.queue.connect() as db:
-            job = db.execute("SELECT error, retry_at FROM jobs").fetchone()
-            self.assertEqual(job["error"], "RuntimeError")
-            self.assertGreater(job["retry_at"], int(time.time()))
+            job = db.execute("SELECT error, retry_at, attempts FROM jobs").fetchone()
+            self.assertEqual(job["error"], "create draft: RuntimeError: simulated WordPress failure")
+            self.assertEqual(job["attempts"], 1)
+            self.assertGreater(job["retry_at"], int(time.time()) + 30)
 
     def test_worker_records_an_image_mismatch(self):
         self.queue.prepare(batch(raw_post(images=(IMAGE,))))
@@ -264,5 +424,8 @@ class QueueTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             self.assertTrue(process_one(self.queue, wp, self.root))
         with self.queue.connect() as db:
-            self.assertEqual(db.execute("SELECT error FROM jobs").fetchone()[0], "ValueError")
+            self.assertEqual(
+                db.execute("SELECT error FROM jobs").fetchone()[0],
+                "render post: ValueError: Imported images are incomplete or out of order",
+            )
         self.assertEqual(wp.posts, {})

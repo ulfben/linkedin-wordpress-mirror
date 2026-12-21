@@ -10,9 +10,11 @@ curl --fail --silent --show-error \
   https://example.org/linkedin-mirror/status
 ```
 
-`/status` returns counts by job state: `pending`, `ready`, `processing` and
-`imported`. `python -m linkedin_mirror status` prints the same counts locally
-when the environment variables are set.
+`/status` returns the job counts under `counts`: `pending`, `ready`,
+`processing`, `imported` and `failed`. It also lists each failed job, with its
+URN, attempt count and error, under `failed`.
+`python -m linkedin_mirror status` prints the same response locally when the
+environment variables are set.
 
 ## The bridge returns 401 Unauthorized
 
@@ -58,11 +60,23 @@ job yet.
   have expired becomes `pending` again.
 - Check the timer: `systemctl status linkedin-mirror-worker.timer`. Run one
   worker pass with `sudo systemctl start linkedin-mirror-worker.service`.
-- Check the worker log for `Import of <urn> failed: <ExceptionClass>`. The
-  `jobs.error` field contains the exception class only.
-- A failed job returns to `pending` and is retried after 60 seconds. A job
-  left in `processing` after a crashed worker returns to `pending` on the
-  next worker start.
+- Check the worker log for `Import of <urn> failed: <operation>: <Exception>:
+  <message>`. The same text is stored in `jobs.error`; signed URLs and bearer
+  tokens are redacted.
+- A failed job returns to the queue and is retried after 1, 2, 4 and 8
+  minutes. After five failed attempts it moves to `failed` and stops being
+  claimed. `/status` lists it with its URN and error. Retry it after fixing
+  the cause:
+
+  ```sh
+  linkedin-wordpress-mirror retry urn:li:share:1234567890
+  linkedin-wordpress-mirror retry --all
+  ```
+
+  A job left in `processing` after a crashed worker returns to `pending` on
+  the next worker start. A stored post that is no longer an original public
+  post from the configured organisation (it became a reshare, lost its
+  author or is no longer public) fails immediately instead of being retried.
 
 If the worker exits at once, check `worker.lock` in the state directory and
 whether another worker still holds it. Do not delete the lock file while a
@@ -71,8 +85,9 @@ worker is running.
 ## WP-CLI is not found or fails
 
 The worker records a WordPress failure as `WordPressError` in the log and in
-`jobs.error`. The current adapter does not store WP-CLI's own output, so run
-the same operation by hand as the service user:
+`jobs.error`. The adapter stores the operation and the first line of WP-CLI's
+stderr; run the same operation by hand as the service user for the full
+output:
 
 ```sh
 sudo -u linkedin-mirror -H /usr/local/bin/wp \
@@ -119,9 +134,9 @@ Run the recovery scenario again after the image becomes available.
 
 The importer looks up an existing post by its LinkedIn URN, its slug and the
 attribution at the end of its text. If several posts match, WordPress
-reports `Multiple WordPress posts match this LinkedIn source`. The worker
-records only `WordPressError`, so run the lookup by hand to see that message.
-The job stays pending.
+reports `Multiple WordPress posts match this LinkedIn source`. The worker records the
+operation and error text, but run the lookup by hand to see the full message.
+The job stays pending until it becomes `failed` or is retried.
 
 Inspect the drafts and their `_linkedin_mirror_source` metadata, keep one
 copy, and remove or merge the others deliberately. Media titles are derived
