@@ -1,6 +1,8 @@
 import json
+
+# The WP-CLI command is the operator's configured local binary; arguments are passed as a list.
+import subprocess  # nosec B404
 from pathlib import Path
-import subprocess
 
 from .model import ImageRef, Post
 from .transform import Attachment
@@ -21,7 +23,8 @@ class WordPress:
     def call(self, action: str, **fields):
         command = [self.wp, f"--path={self.path}", "eval-file", str(Path(__file__).with_name("wordpress.php"))]
         try:
-            result = subprocess.run(
+            # Argument list, never a shell.
+            result = subprocess.run(  # nosec B603
                 command,
                 input=json.dumps({"action": action, **fields}, ensure_ascii=False),
                 capture_output=True,

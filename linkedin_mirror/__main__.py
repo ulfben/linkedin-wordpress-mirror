@@ -83,8 +83,8 @@ def run_worker(queue):
     wordpress = WordPress(
         required("WORDPRESS_PATH"),
         int(required("WORDPRESS_AUTHOR_ID")),
-        int(os.environ.get("WORDPRESS_CATEGORY_ID", 0)),
-        int(os.environ.get("WORDPRESS_TAG_ID", 0)),
+        int(os.environ.get("WORDPRESS_CATEGORY_ID", "0")),
+        int(os.environ.get("WORDPRESS_TAG_ID", "0")),
         os.environ.get("WP_CLI", "wp"),
     )
     omit_people = os.environ.get("OMIT_TRAILING_PERSON_TAGS", "true").lower() != "false"

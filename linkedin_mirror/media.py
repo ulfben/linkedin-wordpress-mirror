@@ -1,8 +1,8 @@
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, build_opener
-from urllib.error import HTTPError
 
 from .transform import NoRedirect, image_extension
 

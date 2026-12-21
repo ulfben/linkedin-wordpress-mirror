@@ -1,17 +1,16 @@
+import json
+import re
 from dataclasses import dataclass
 from html import escape, unescape
 from html.parser import HTMLParser
 from http.client import HTTPException
-import json
-import re
 from time import monotonic
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from urllib.error import HTTPError, URLError
 
-from .model import Post, ORGANIZATION_URN
+from .model import ORGANIZATION_URN, Post
 from .page_titles import PageHeadline, fetch_html
-
 
 RESERVED = r"[|{}@\[\]()<>#\\*_~]"
 LITTLE = re.compile(
@@ -34,8 +33,8 @@ class Mention:
 
 
 def little_tokens(value: str) -> list[str | Mention]:
-    tokens = []
-    text = []
+    tokens: list[str | Mention] = []
+    text: list[str] = []
     cursor = 0
     for match in LITTLE.finditer(value):
         text.append(value[cursor : match.start()])
@@ -370,9 +369,11 @@ def render_post(
     for paragraph in tokens:
         html = render_tokens(paragraph, resolver)
         blocks.append(embed_youtube_links(paragraph_block(html)))
-    blocks.extend(image_block(attachment, ref.alt) for ref, attachment in zip(post.images, attachments))
+    blocks.extend(image_block(attachment, ref.alt) for ref, attachment in zip(post.images, attachments, strict=True))
     blocks.append(
-        f'<!-- wp:paragraph -->\n<p><em><a href="https://www.linkedin.com/feed/update/{post.urn}/">Originally posted on LinkedIn</a></em></p>\n<!-- /wp:paragraph -->'
+        '<!-- wp:paragraph -->\n<p><em><a href="'
+        f'https://www.linkedin.com/feed/update/{post.urn}/">Originally posted on LinkedIn</a></em></p>\n'
+        "<!-- /wp:paragraph -->"
     )
     title = post_title(paragraphs)
     return title, "\n\n".join(blocks), attachments[0].id if attachments else None

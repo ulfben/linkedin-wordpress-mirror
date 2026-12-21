@@ -1,13 +1,12 @@
-from contextlib import contextmanager
 import json
-from pathlib import Path
 import sqlite3
 import time
+from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import quote
 
 from .media import valid_download_url
 from .model import IMAGE_URN, parse_post
-
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -128,13 +127,19 @@ class Queue:
                 url = image.get("downloadUrl")
                 expires = image.get("downloadUrlExpiresAt")
                 expires = int(expires / 1000) if isinstance(expires, (int, float)) else now + 600
-                if image.get("status") != "AVAILABLE" or not valid_download_url(url) or expires <= now + 30:
+                if (
+                    image.get("status") != "AVAILABLE"
+                    or not isinstance(url, str)
+                    or not valid_download_url(url)
+                    or expires <= now + 30
+                ):
                     rejected += 1
                     continue
                 alt = image.get("altText")
                 cursor = db.execute(
                     """
-                    UPDATE images SET url=?, expires=?, alt_text=? WHERE urn=? AND attachment_id IS NULL AND post_urn IN (
+                    UPDATE images SET url=?, expires=?, alt_text=?
+                    WHERE urn=? AND attachment_id IS NULL AND post_urn IN (
                         SELECT urn FROM jobs WHERE state IN ('pending','ready')
                     )
                 """,
@@ -161,7 +166,8 @@ class Queue:
     def record_attachment(self, post_urn: str, position: int, attachment_id: int, url: str):
         with self.connect() as db:
             db.execute(
-                "UPDATE images SET attachment_id=?, attachment_url=?, url=NULL, expires=NULL WHERE post_urn=? AND position=?",
+                "UPDATE images SET attachment_id=?, attachment_url=?, url=NULL, expires=NULL "
+                "WHERE post_urn=? AND position=?",
                 (attachment_id, url, post_urn, position),
             )
 

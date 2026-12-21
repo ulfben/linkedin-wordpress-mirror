@@ -1,11 +1,10 @@
-from html.parser import HTMLParser
 import http.client
-from ipaddress import ip_address
 import socket
 import ssl
+from html.parser import HTMLParser
+from ipaddress import ip_address
 from time import monotonic
 from urllib.parse import quote, urlsplit
-
 
 MAX_HTML_BYTES = 512_000
 
@@ -29,7 +28,8 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
     addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
 
     for family, kind, protocol, _, address in addresses:
-        if not public_address(address[0]):
+        host_address = address[0]
+        if not isinstance(host_address, str) or not public_address(host_address):
             continue
         remaining = deadline - monotonic()
         if remaining <= 0:

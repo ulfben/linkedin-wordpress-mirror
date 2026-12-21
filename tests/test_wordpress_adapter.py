@@ -1,9 +1,9 @@
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import unittest
+from pathlib import Path
 
 
 @unittest.skipUnless(shutil.which("php"), "PHP CLI is required to test the WordPress adapter")

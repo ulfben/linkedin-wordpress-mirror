@@ -1,17 +1,18 @@
-from contextlib import redirect_stdout
-from io import BytesIO, StringIO
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import time
 import unittest
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from test_transform import IMAGE, ORG, URN, raw_post
 
 from linkedin_mirror.__main__ import build_app
 from linkedin_mirror.media import valid_download_url
 from linkedin_mirror.queue import Queue
 from linkedin_mirror.transform import Attachment
 from linkedin_mirror.worker import process_one
-from test_transform import ORG, URN, IMAGE, raw_post
 
 
 def batch(*posts):

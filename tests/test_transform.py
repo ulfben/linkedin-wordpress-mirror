@@ -1,8 +1,8 @@
-from datetime import datetime, timezone
 import unittest
+from datetime import UTC, datetime
 from unittest.mock import patch
 
-from linkedin_mirror.model import ImageRef, Post, parse_post
+from linkedin_mirror.model import ImageRef, parse_post
 from linkedin_mirror.page_titles import fetch_html, public_address
 from linkedin_mirror.transform import (
     Attachment,
@@ -15,7 +15,6 @@ from linkedin_mirror.transform import (
     resolve_url,
     youtube_video_url,
 )
-
 
 ORG = "urn:li:organization:12345"
 URN = "urn:li:share:1000000000000000000"
@@ -45,7 +44,7 @@ class TransformTests(unittest.TestCase):
         self.assertEqual([image.urn for image in multi.images], [IMAGE, "urn:li:image:ExampleB"])
         self.assertEqual(parse_post(raw_post(images=("urn:li:video:3",)), ORG).images, ())
         self.assertIsNone(parse_post({**raw_post(), "reshareContext": {"parent": "urn:li:share:5"}}, ORG))
-        self.assertEqual(parse_post(raw_post(), ORG).published_at, datetime.fromtimestamp(1669550430, timezone.utc))
+        self.assertEqual(parse_post(raw_post(), ORG).published_at, datetime.fromtimestamp(1669550430, UTC))
 
     def test_little_and_blank_lines(self):
         self.assertEqual(
@@ -152,7 +151,9 @@ class TransformTests(unittest.TestCase):
                 "<h1>Games &amp; Innovation <span>2026</span></h1>"
             )
 
-        resolver = lambda url: resolve_link(url, fetch=lambda *_: (initial, ""), page_fetch=page_fetch)
+        def resolver(url):
+            return resolve_link(url, fetch=lambda *_: (initial, ""), page_fetch=page_fetch)
+
         post = parse_post(raw_post(commentary=f"Read more: {short}. https://example.test/direct"), ORG)
         _, html, _ = render_post(post, [], resolver=resolver)
         self.assertIn(f'<a href="{final}">Games &amp; Innovation 2026</a>.', html)
@@ -162,13 +163,18 @@ class TransformTests(unittest.TestCase):
     def test_expanded_link_fallbacks(self):
         short = "https://lnkd.in/test"
         target = "https://example.test/article"
-        fetch = lambda *_: (target, "")
+
+        def fetch(*_):
+            return target, ""
+
         for html, label in [
             ("<meta property='og:title' content='Shared &amp; useful'>", "Shared & useful"),
             ("<title>Document title</title>", "Document title"),
             ("", target),
         ]:
-            self.assertEqual(resolve_link(short, fetch=fetch, page_fetch=lambda *_: (None, html)), (target, label))
+            self.assertEqual(
+                resolve_link(short, fetch=fetch, page_fetch=lambda *_, body=html: (None, body)), (target, label)
+            )
         self.assertEqual(
             resolve_link(short, fetch=fetch, page_fetch=lambda *_: ("file:///etc/passwd", "")), (target, target)
         )
@@ -202,7 +208,8 @@ class TransformTests(unittest.TestCase):
         self.assertIn('"url":"https://www.youtube.com/watch?v=Example0123\\u0026t=42"', html)
         self.assertIn('"type":"video","providerNameSlug":"youtube","responsive":true', html)
         self.assertIn(
-            'class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube wp-embed-aspect-16-9 wp-has-aspect-ratio"',
+            'class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube '
+            'wp-embed-aspect-16-9 wp-has-aspect-ratio"',
             html,
         )
         self.assertIn(
@@ -213,7 +220,10 @@ class TransformTests(unittest.TestCase):
     def test_resolved_youtube_links_and_inline_text(self):
         short = "https://lnkd.in/test"
         video = "https://www.youtube.com/watch?v=Example0123"
-        resolver = lambda url: (video, "Video title") if url == short else (url, url)
+
+        def resolver(url):
+            return (video, "Video title") if url == short else (url, url)
+
         post = parse_post(raw_post(commentary=f"Watch here:\n{short}\n\nSee {short} to learn more."), ORG)
         _, html, _ = render_post(post, [], resolver=resolver)
         self.assertIn(paragraph_block("Watch here:"), html)

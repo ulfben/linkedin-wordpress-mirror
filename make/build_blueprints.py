@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 
-
 HERE = Path(__file__).parent
 API_VERSION = "202605"  # Select a currently supported version when configuring Make.
 BASE_URL = "https://example.invalid/linkedin-mirror"
