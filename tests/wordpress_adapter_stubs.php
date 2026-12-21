@@ -19,7 +19,17 @@ class TestWpdb {
         if (strpos($query, "post_type='attachment'") !== false) {
             return in_array($case, ['find_image', 'import_reuse'], true) ? [77] : [];
         }
+        if (strpos($query, 'post_content LIKE') !== false) {
+            if ($case === 'content') { return [42]; }
+            if ($case === 'content_duplicate') { return [42, 43]; }
+            if ($case === 'new') { return []; }
+            throw new RuntimeException('Content lookup ran after a source or slug match.');
+        }
+        if (strpos($query, 'LIMIT 2') === false || strpos($query, 'm.meta_value=%s') === false) {
+            throw new RuntimeException('Post lookup must query source metadata with a limit.');
+        }
         if ($case === 'new') { return []; }
+        if ($case === 'content' || $case === 'content_duplicate') { return []; }
         if ($case === 'duplicate') { return [42, 43]; }
         if ($case === 'deleted') { return [43, 42]; }
         return [42];
@@ -36,14 +46,18 @@ function get_post($id) {
     }
     return (object) [
         'ID' => $id,
-        'post_name' => getenv('LM_TEST_CASE') === 'legacy' ? TEST_LEGACY_SLUG : 'test-a-readable-title',
+        'post_name' => in_array(getenv('LM_TEST_CASE'), ['legacy', 'slug'], true)
+            ? TEST_LEGACY_SLUG : 'test-a-readable-title',
     ];
 }
 function get_post_field($field, $id) { return get_post($id)->$field; }
 function get_post_status($id) { return 'draft'; }
 function get_post_meta($id, $key, $single) {
     global $test_complete;
-    return $key === '_linkedin_mirror_source' ? TEST_SOURCE : $test_complete;
+    if ($key === '_linkedin_mirror_source') {
+        return in_array(getenv('LM_TEST_CASE'), ['slug', 'content', 'content_duplicate'], true) ? '' : TEST_SOURCE;
+    }
+    return $test_complete;
 }
 function update_post_meta($id, $key, $value) {
     global $test_complete;
@@ -69,6 +83,16 @@ function add_filter($hook, $callback, $priority, $accepted_args) {
     if ($accepted_args !== 2) { throw new RuntimeException('Date filter must receive the original post arguments.'); }
 }
 function remove_filter($hook, $callback) {}
+
+function parse_blocks($content) {
+    return [
+        ['blockName' => null, 'innerHTML' => ''],
+        ['blockName' => 'core/paragraph', 'innerHTML' => '<p>Post text</p>'],
+        ['blockName' => 'core/paragraph', 'innerHTML' => '<p><em><a href="https://www.linkedin.com/feed/update/'
+            . TEST_SOURCE . '/">Originally posted on LinkedIn</a></em></p>'],
+    ];
+}
+function wp_strip_all_tags($html) { return strip_tags($html); }
 
 function wp_insert_post($postarr, $error) {
     global $test_filter;

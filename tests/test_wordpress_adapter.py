@@ -50,6 +50,12 @@ class WordPressAdapterTests(unittest.TestCase):
     def test_find_post_after_slug_changed(self):
         self.assertEqual(self.call("existing", action="find_post"), {"id": 42, "complete": True})
 
+    def test_find_post_by_slug(self):
+        self.assertEqual(self.call("slug", action="find_post"), {"id": 42, "complete": True})
+
+    def test_find_post_by_attribution_content(self):
+        self.assertEqual(self.call("content", action="find_post"), {"id": 42, "complete": True})
+
     def test_find_image_missing(self):
         result = self.call(
             "new",
@@ -85,6 +91,11 @@ class WordPressAdapterTests(unittest.TestCase):
 
     def test_find_post_refuses_duplicates(self):
         result = self.run_adapter("duplicate", action="find_post")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Multiple WordPress posts match this LinkedIn source", result.stderr)
+
+    def test_find_post_refuses_duplicate_attribution_content(self):
+        result = self.run_adapter("content_duplicate", action="find_post")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Multiple WordPress posts match this LinkedIn source", result.stderr)
 
