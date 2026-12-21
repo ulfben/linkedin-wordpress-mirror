@@ -35,7 +35,7 @@ function lm_find_post($urn, $slug) {
              WHERE p.post_type='post' AND p.post_status NOT IN ('trash','auto-draft')
                AND p.post_name<>%s
                AND (p.post_name=%s OR p.post_content LIKE %s OR p.post_content LIKE %s)
-             ORDER BY p.ID LIMIT 2",
+             ORDER BY p.ID",
             'test-' . $slug, $slug, '%' . $wpdb->esc_like($url . $urn . '/') . '%',
             '%' . $wpdb->esc_like($url . rawurlencode($urn) . '/') . '%'
         ));
