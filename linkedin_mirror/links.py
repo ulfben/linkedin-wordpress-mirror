@@ -9,7 +9,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from .http import request_without_redirects
 from .page_titles import PageHeadline, fetch_html
-from .text import URL_PATTERN, html_inline, html_text
+from .text import URL_PATTERN, html_inline, html_url
 
 TRACKING = re.compile(r"^(?:utm_.*|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid)$", re.IGNORECASE)
 LINK_TIMEOUT = 5.0
@@ -174,7 +174,7 @@ def linkify(line: str, resolver=resolve_link) -> str:
         parts.append(html_inline(line[cursor : match.start()]))
         resolved = resolver(url)
         destination, label = (resolved, url) if isinstance(resolved, str) else resolved
-        parts.append(f'<a href="{html_text(destination)}">{html_inline(label)}</a>{html_inline(trailing)}')
+        parts.append(f'<a href="{html_url(destination)}">{html_inline(label)}</a>{html_inline(trailing)}')
         cursor = match.end()
     parts.append(html_inline(line[cursor:]))
     return "".join(parts)
