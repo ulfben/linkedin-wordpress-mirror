@@ -429,6 +429,28 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.queue.prepare({"results": {}})["image_batches"], [])
         self.assertIsNone(self.queue.claim())
 
+    def test_image_error_map_counts_towards_the_three_strike_block(self):
+        self.queue.prepare(batch(raw_post(images=(IMAGE,))))
+        error = {"results": {}, "errors": {IMAGE: {"status": 404, "message": "Not found"}}}
+        for _ in range(3):
+            result = self.queue.supply_images(error)
+            self.assertEqual(result["unavailable_images"], 1)
+        self.assertEqual(self.counts(), {"blocked": 1})
+        self.assertEqual(self.queue.prepare({"results": {}})["image_batches"], [])
+        self.assertIsNone(self.queue.claim())
+
+    def test_invalid_image_error_key_is_rejected_but_not_counted(self):
+        self.queue.prepare(batch(raw_post(images=(IMAGE,))))
+        error = {"results": {}, "errors": {"urn:li:image:Bad": {"status": 404}}}
+        for _ in range(3):
+            result = self.queue.supply_images(error)
+            self.assertEqual(result["unavailable_images"], 1)
+        self.assertEqual(self.counts(), {"pending": 1})
+        self.assertEqual(
+            self.queue.prepare({"results": {}})["image_batches"],
+            [{"ids_query": "List(urn%3Ali%3Aimage%3AExampleA)"}],
+        )
+
     def test_retry_unblocks_an_image_and_resets_its_counter(self):
         self.queue.prepare(batch(raw_post(images=(IMAGE,))))
         unavailable = {"results": {IMAGE: {"id": IMAGE, "status": "NOT_FOUND"}}}

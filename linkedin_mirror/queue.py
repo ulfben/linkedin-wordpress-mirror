@@ -159,6 +159,10 @@ def parse_images(response: dict, now: int) -> ParsedImages:
         status = error.get("status") if isinstance(error, dict) else None
         reason = f"LinkedIn reported status {status}" if status is not None else "LinkedIn image lookup failed"
         rejected.append({"id": str(urn), "reason": reason})
+        if isinstance(urn, str) and IMAGE_URN.fullmatch(urn):
+            # An image answered only in the error map is as unavailable as a
+            # non-AVAILABLE result, so it must count towards the same block.
+            unavailable.append((urn, status))
     return ParsedImages(updates, unavailable, rejected, unavailable_count, len(errors))
 
 
