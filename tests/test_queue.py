@@ -13,7 +13,7 @@ from unittest.mock import patch
 from linkedin_mirror.__main__ import build_app, main
 from linkedin_mirror.media import valid_download_url
 from linkedin_mirror.queue import Queue
-from linkedin_mirror.transform import Attachment
+from linkedin_mirror.render import Attachment
 from linkedin_mirror.worker import process_one
 from tests.test_transform import IMAGE, ORG, URN, raw_post
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .media import download_image
 from .model import ImageRef, parse_post
-from .transform import Attachment, render_post
+from .render import Attachment, render_post
 
 
 class PermanentImportError(Exception):
