@@ -1,0 +1,160 @@
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+
+from linkedin_mirror.model import ImageRef, Post
+from linkedin_mirror.render import render_post
+from linkedin_mirror.wordpress import WordPress
+
+WORDPRESS_PATH = os.environ.get("WORDPRESS_TEST_PATH")
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+GALLERY_MARKER = "LINKEDIN-MIRROR-GALLERY-RAN"
+
+
+def wordpress_is_ready() -> bool:
+    if not WORDPRESS_PATH or not shutil.which("wp"):
+        return False
+    try:
+        result = subprocess.run(
+            ["wp", f"--path={WORDPRESS_PATH}", "core", "is-installed"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+@unittest.skipUnless(
+    wordpress_is_ready(),
+    "WORDPRESS_TEST_PATH is not set or WordPress/WP-CLI is unavailable; run tests/wordpress/run-local.sh or use CI",
+)
+class WordPressIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.path = str(Path(WORDPRESS_PATH or "").resolve())
+        mu_plugins = Path(cls.path) / "wp-content" / "mu-plugins"
+        mu_plugins.mkdir(parents=True, exist_ok=True)
+        cls.mu_plugin = mu_plugins / "linkedin-mirror-test-shortcode.php"
+        cls.mu_plugin.write_text(
+            "<?php\n"
+            "add_action('init', static function () {\n"
+            "    add_shortcode('gallery', static fn() => 'LINKEDIN-MIRROR-GALLERY-RAN');\n"
+            "}, 99);\n",
+            encoding="utf-8",
+        )
+        cls.author = int(cls.wp("user", "get", "admin", "--field=ID").stdout.strip())
+        cls.category = int(cls.wp("option", "get", "default_category").stdout.strip())
+        cls.tag = int(cls.wp("term", "create", "post_tag", f"lm-integration-{time.time_ns()}", "--porcelain").stdout)
+        cls.adapter = WordPress(cls.path, cls.author, cls.category, cls.tag)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.wp("term", "delete", "post_tag", str(cls.tag), check=False)
+        cls.mu_plugin.unlink(missing_ok=True)
+
+    @classmethod
+    def wp(cls, *args, check=True):
+        result = subprocess.run(
+            ["wp", f"--path={cls.path}", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if check and result.returncode != 0:
+            raise AssertionError(f"wp {' '.join(args)} failed: {result.stderr.strip()}")
+        return result
+
+    def setUp(self):
+        self.suffix = str(time.time_ns())
+        self.urn = f"urn:li:share:{self.suffix}"
+        self.created_posts = []
+
+    def tearDown(self):
+        for post_id in reversed(self.created_posts):
+            self.wp("post", "delete", str(post_id), "--force", check=False)
+
+    def make_post(self, commentary, images=()):
+        return Post(self.urn, commentary, datetime(2022, 11, 27, 11, 20, 30, tzinfo=UTC), tuple(images))
+
+    def create_post(self, content, *, status="draft", title="Integration post"):
+        result = self.wp(
+            "post",
+            "create",
+            "--post_type=post",
+            f"--post_status={status}",
+            f"--post_title={title}",
+            f"--post_content={content}",
+            "--porcelain",
+        )
+        post_id = int(result.stdout.strip())
+        self.created_posts.append(post_id)
+        return post_id
+
+    def field(self, post_id, field):
+        return self.wp("post", "get", str(post_id), f"--field={field}").stdout.strip()
+
+    def term_ids(self, post_id, taxonomy):
+        return {
+            int(value)
+            for value in self.wp("post", "term", "list", str(post_id), taxonomy, "--field=term_id").stdout.split()
+        }
+
+    def fixture_copy(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        path = directory / "tiny.png"
+        shutil.copyfile(FIXTURES / "tiny.png", path)
+        return path
+
+    def test_draft_media_duplicate_lookup_and_shortcode_escaping(self):
+        image = ImageRef(f"urn:li:image:Fixture{self.suffix}", "Tiny fixture")
+        post = self.make_post(
+            "Try [gallery] in the post text.\n\nRead https://example.test/[gallery] for more.",
+            (image,),
+        )
+
+        attachment = self.adapter.import_image(post, image, 1, self.fixture_copy(), "png")
+        self.created_posts.append(attachment.id)
+        self.assertEqual(self.adapter.find_image(post, image, 1).id, attachment.id)
+
+        title, content, featured = render_post(post, [attachment], resolver=lambda url: (url, url))
+        self.assertEqual(featured, attachment.id)
+        self.assertIn('href="https://example.test/%5Bgallery%5D"', content)
+        draft_id = self.adapter.create_draft(post, title, content, featured)
+        self.created_posts.append(draft_id)
+
+        self.assertEqual(self.field(draft_id, "post_title"), title)
+        self.assertEqual(self.field(draft_id, "post_status"), "draft")
+        self.assertEqual(self.field(draft_id, "post_date_gmt"), "2022-11-27 11:20:30")
+        self.assertEqual(int(self.field(draft_id, "post_author")), self.author)
+        self.assertEqual(self.term_ids(draft_id, "category"), {self.category})
+        self.assertEqual(self.term_ids(draft_id, "post_tag"), {self.tag})
+        self.assertEqual(int(self.wp("post", "meta", "get", str(draft_id), "_thumbnail_id").stdout), attachment.id)
+        self.assertEqual(
+            self.wp("post", "meta", "get", str(draft_id), "_linkedin_mirror_source").stdout.strip(), self.urn
+        )
+        self.assertEqual(self.wp("post", "meta", "get", str(draft_id), "_linkedin_mirror_complete").stdout.strip(), "1")
+        self.assertEqual(self.adapter.find_post(post), draft_id)
+        self.assertEqual(self.adapter.import_image(post, image, 1, self.fixture_copy(), "png").id, attachment.id)
+        count = self.wp(
+            "post",
+            "list",
+            "--post_type=attachment",
+            "--meta_key=_linkedin_mirror_image_source",
+            f"--meta_value={image.urn}",
+            "--format=count",
+        ).stdout.strip()
+        self.assertEqual(count, "1")
+
+        probe = self.wp("eval", "echo do_shortcode('[gallery]');")
+        self.assertEqual(probe.stdout.strip(), GALLERY_MARKER)
+        rendered = self.wp("eval", f"echo do_shortcode(get_post_field('post_content', {draft_id}));")
+        self.assertNotIn(GALLERY_MARKER, rendered.stdout)
+        self.assertIn("&#91;gallery&#93;", rendered.stdout)
