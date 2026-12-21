@@ -80,6 +80,9 @@ class WordPressAdapterTests(unittest.TestCase):
         )
         self.assertEqual(result, {"id": 77, "url": "https://example.test/image.jpg"})
 
+    def test_find_post_skips_a_candidate_deleted_during_the_check(self):
+        self.assertEqual(self.call("deleted", action="find_post"), {"id": 42, "complete": False})
+
     def test_find_post_refuses_duplicates(self):
         result = self.run_adapter("duplicate", action="find_post")
         self.assertNotEqual(result.returncode, 0)
