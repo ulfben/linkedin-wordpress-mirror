@@ -14,9 +14,9 @@ A missing or wrong header gets `401 Unauthorized`. The token is the only
 authentication: there are no user accounts and no separate rate limiting.
 
 Use a random token of at least 32 characters. The receiver refuses to start
-with a shorter one. Keep it in `/etc/linkedin-mirror/environment` with mode
-`600`, and do not put it in the repository, a screenshot or a shared Make
-blueprint.
+with a shorter one. Keep it in `/etc/linkedin-mirror/environment`, owned by
+root and readable by the service user's group (mode `640`), and do not put it
+in the repository, a screenshot or a shared Make blueprint.
 
 ### Rotate the token
 
@@ -52,12 +52,30 @@ drafts. It cannot publish them.
 
 ## File permissions
 
-- `/etc/linkedin-mirror/environment`: mode `600`, readable by the service
-  user and root.
-- `MIRROR_STATE_DIR`: mode `700`, owned by the service user.
+- `/opt/linkedin-mirror`: owned by root and mode `755`. The service user can
+  read and execute the checkout and its virtual environment but cannot change
+  them. Build the virtual environment as root, and run `git pull` and `pip`
+  as root when updating.
+- `/etc/linkedin-mirror/environment`: owned by root, group-readable by the
+  service user, mode `640`.
+- `MIRROR_STATE_DIR`: mode `700`, owned by the service user. `queue.sqlite3`
+  is mode `600`.
 - The receiver unit sets `UMask=0077`. The worker sets `UMask=0027` so media
   files it creates are readable by the web server; the state directory's
   `700` mode keeps the queue private.
+
+Both systemd units run the processes as an unprivileged user with
+`NoNewPrivileges=true`, `PrivateTmp=true`, `ProtectSystem=strict`,
+`ProtectHome=true`, `ProtectKernelTunables=true`,
+`ProtectKernelModules=true`, `ProtectControlGroups=true`,
+`RestrictSUIDSGID=true`, `LockPersonality=true`,
+`RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` and
+`SystemCallArchitectures=native`. `ProtectSystem=strict` makes the whole
+filesystem read-only except the directories listed in `ReadWritePaths`. The
+receiver may write only the state directory. The worker may write the state
+directory and `wp-content/uploads`; WordPress core and the application
+checkout stay read-only. The worker sets `WP_CLI_CACHE_DIR` under the state
+directory because its root-owned home is not writable.
 
 The state directory holds `queue.sqlite3`, which contains the LinkedIn source
 URN, post metadata, image download URLs, WordPress IDs and any stored error
@@ -68,9 +86,16 @@ The queue creates the state directory with mode `700` and `queue.sqlite3`
 with mode `600`, whatever the umask. Check both after changing the service
 user or moving the directory.
 
-The service user needs to read the WordPress installation, run WP-CLI and
+The worker account needs to read the WordPress installation, run WP-CLI and
 write `wp-content/uploads`. Give it only the access WordPress needs; do not
-run the receiver or worker as root.
+run the receiver or worker as root. The receiver needs only the state
+directory and its loopback socket.
+
+The receiver and worker can share one account. A separate receiver account is
+optional and only worth it when the receiver is exposed beyond loopback: it
+costs two accounts, a shared group on the state directory, and a token both
+can read, and the queue's `700` directory and `600` database would have to be
+relaxed before the two accounts could share them.
 
 ## Content from LinkedIn is untrusted
 

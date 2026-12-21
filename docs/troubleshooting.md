@@ -114,7 +114,9 @@ output. The adapter reads the result only after a marker line at the end of
 WP-CLI's output, so a notice printed before it does not break the import.
 
 ```sh
-sudo -u linkedin-mirror -H /usr/local/bin/wp \
+sudo -u linkedin-mirror -H env \
+  WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
+  /usr/local/bin/wp \
   --path=/var/www/example/public_html core is-installed
 ```
 
@@ -124,22 +126,27 @@ missing, the receiver or worker stops with `Set <NAME>` in its log.
 
 ## Permission errors
 
-The service user must own the state directory and the environment file, and
-must be able to write the WordPress media directory:
+The service user must own the state directory and must be able to read the
+environment file and write the WordPress media directory. The application
+checkout is root-owned and read-only to the service user:
 
 ```sh
-ls -ld /var/lib/linkedin-mirror /etc/linkedin-mirror
+ls -ld /opt/linkedin-mirror /var/lib/linkedin-mirror /etc/linkedin-mirror
+ls -l /etc/linkedin-mirror/environment
 ls -l /var/lib/linkedin-mirror/queue.sqlite3
+sudo -u linkedin-mirror -H test -r /etc/linkedin-mirror/environment
 sudo -u linkedin-mirror -H test -w \
   /var/www/example/public_html/wp-content/uploads
 ```
 
-The state directory should be mode `700`, the environment file mode `600`,
-the receiver unit should set `UMask=0077`, and the worker unit should set
-`UMask=0027` so the web server can read imported media. If root created files
-in the state directory, change their owner to the service user. An
-`unable to open database file` message in the receiver or worker log usually
-means the service user cannot write `queue.sqlite3` or its directory.
+The application directory should be root-owned, mode `755`. The state
+directory should be mode `700`; the environment file should be owned by root,
+group-readable by the service user, mode `640`. The receiver unit should set
+`UMask=0077`, and the worker unit should set `UMask=0027` so the web server
+can read imported media. If root created files in the state directory, change
+their owner to the service user. An `unable to open database file` message in
+the receiver or worker log usually means the service user cannot write
+`queue.sqlite3` or its directory.
 
 ## An image never arrives
 

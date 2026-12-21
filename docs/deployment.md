@@ -11,9 +11,12 @@ site must have a valid TLS endpoint.
 
 The examples use `linkedin-mirror` as the service user and these paths:
 
-- `/opt/linkedin-mirror` — the checkout and virtual environment.
-- `/var/lib/linkedin-mirror` — the state directory.
-- `/etc/linkedin-mirror/environment` — the environment file.
+- `/opt/linkedin-mirror` — the checkout and virtual environment, owned by
+  root. The service user can read and execute it but cannot change it.
+- `/var/lib/linkedin-mirror` — the state directory, owned by the service
+  user.
+- `/etc/linkedin-mirror/environment` — the environment file, owned by root
+  and readable by the service user's group.
 
 Replace them if you use different names.
 
@@ -25,12 +28,17 @@ the checkout directory and the private state directory:
 ```sh
 sudo useradd --system --user-group --home-dir /opt/linkedin-mirror \
   --shell /usr/sbin/nologin linkedin-mirror
-sudo install -d -m 750 -o linkedin-mirror -g linkedin-mirror \
-  /opt/linkedin-mirror
+sudo install -d -m 755 -o root -g root /opt/linkedin-mirror
 sudo install -d -m 700 -o linkedin-mirror -g linkedin-mirror \
   /var/lib/linkedin-mirror
 sudo install -d -m 750 -o root -g linkedin-mirror /etc/linkedin-mirror
 ```
+
+The application directory is root-owned so a compromised worker cannot
+rewrite the code it runs. The service user still needs to read it and
+execute the virtual environment. Its home directory is
+`/opt/linkedin-mirror`, which is also read-only; use
+`WP_CLI_CACHE_DIR` below so WP-CLI does not try to write a cache there.
 
 Give the service user access to the WordPress installation. It must be able
 to read the site, run WP-CLI against it and write `wp-content/uploads`. The
@@ -52,29 +60,32 @@ Adjust the path and group to match the site. Do not run WordPress as root.
 ### Install the application
 
 Run these commands as root. They clone the repository and install it, with
-Gunicorn, into a virtual environment owned by the service user:
+Gunicorn, into a virtual environment owned by root. The service user only
+reads and executes it:
 
 ```sh
-sudo -u linkedin-mirror -H git clone \
+sudo -H git clone \
   https://github.com/ulfben/linkedin-wordpress-mirror.git \
   /opt/linkedin-mirror
-sudo -u linkedin-mirror -H python3 -m venv /opt/linkedin-mirror/.venv
-sudo -u linkedin-mirror -H /opt/linkedin-mirror/.venv/bin/pip install \
+sudo -H python3 -m venv /opt/linkedin-mirror/.venv
+sudo -H /opt/linkedin-mirror/.venv/bin/pip install \
   --editable /opt/linkedin-mirror gunicorn
 ```
 
 An editable install means that a later `git pull` in the checkout takes
-effect when the services restart.
+effect when the services restart. Keep the checkout and virtual environment
+root-owned and writable only by root; do not run `pip` or `git pull` as the
+service user.
 
 ### Create the environment file
 
-Create the file as root, then edit it as the service user:
+Create the file as root, owned by root and readable by the service user's
+group, then edit it as root:
 
 ```sh
-sudo install -m 600 -o linkedin-mirror -g linkedin-mirror /dev/null \
+sudo install -m 640 -o root -g linkedin-mirror /dev/null \
   /etc/linkedin-mirror/environment
-sudo -u linkedin-mirror -H sh -c \
-  '${EDITOR:-vi} /etc/linkedin-mirror/environment'
+sudo ${EDITOR:-vi} /etc/linkedin-mirror/environment
 ```
 
 Use a randomly generated bridge token of at least 32 characters:
@@ -92,6 +103,7 @@ WORDPRESS_AUTHOR_ID=1
 WORDPRESS_CATEGORY_ID=0
 WORDPRESS_TAG_ID=0
 WP_CLI=/usr/local/bin/wp
+WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache
 OMIT_TRAILING_PERSON_TAGS=true
 ```
 
@@ -104,7 +116,9 @@ Check that the service user can reach WordPress before starting the
 services. Replace the path to WP-CLI if `WP_CLI` points somewhere else:
 
 ```sh
-sudo -u linkedin-mirror -H /usr/local/bin/wp \
+sudo -u linkedin-mirror -H env \
+  WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
+  /usr/local/bin/wp \
   --path=/var/www/example/public_html core is-installed
 ```
 
@@ -127,6 +141,18 @@ Group=linkedin-mirror
 WorkingDirectory=/opt/linkedin-mirror
 EnvironmentFile=/etc/linkedin-mirror/environment
 UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/linkedin-mirror
 ExecStart=/opt/linkedin-mirror/.venv/bin/gunicorn --bind 127.0.0.1:8765 --workers 1 --threads 2 'linkedin_mirror.__main__:create_app()'
 Restart=on-failure
 RestartSec=5s
@@ -150,6 +176,19 @@ Group=linkedin-mirror
 WorkingDirectory=/opt/linkedin-mirror
 EnvironmentFile=/etc/linkedin-mirror/environment
 UMask=0027
+Environment=WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/linkedin-mirror /var/www/example/public_html/wp-content/uploads
 ExecStart=/opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror work
 ```
 
@@ -172,6 +211,24 @@ WantedBy=timers.target
 The receiver unit sets `UMask=0077`. The worker sets `UMask=0027` so the
 files it creates under `wp-content/uploads` are readable by the web server;
 the state directory's `700` mode keeps the queue private.
+
+Both units also run with a read-only filesystem. The receiver may write only
+the state directory; it needs nothing else besides its loopback socket. The
+worker may write the state directory and the WordPress uploads directory
+because `media_handle_sideload` creates the imported media there. WordPress
+core and the application checkout stay read-only. Change the uploads path in
+`ReadWritePaths` if your WordPress installation lives somewhere else. The
+worker also sets `WP_CLI_CACHE_DIR`, because its home directory is
+root-owned and WP-CLI must not try to write a cache there.
+
+`ProtectHome=true` hides `/home`, `/root` and `/run/user`; the service user's
+home is `/opt/linkedin-mirror`, so it does not remove anything the importer
+needs. If WordPress itself lives under `/home`, move it or change this to
+`ProtectHome=read-only`. `PrivateTmp=true` gives each service its own
+temporary directory.
+`NoNewPrivileges=true` and `RestrictSUIDSGID=true` prevent privilege gains,
+and the remaining `Protect*` and `RestrictAddressFamilies` settings remove
+access the importer never uses.
 
 Enable and start the receiver and the timer:
 
@@ -218,6 +275,22 @@ sudo journalctl -u linkedin-mirror-worker.service
 
 For a local development receiver without Gunicorn, use `python -m linkedin_mirror serve`. The built-in receiver binds to loopback and is intended for development. `python -m linkedin_mirror status` shows job counts. The authenticated `/status` endpoint returns the same counts.
 
+### Optional: a separate receiver account
+
+The receiver and worker can share the `linkedin-mirror` account, which is what
+the examples use. A second account, `linkedin-mirror-receiver`, limits what an
+attacker can reach if the receiver is ever exposed beyond loopback (for
+example through a reverse proxy that many people can use). It is not worth the
+extra moving parts for the loopback setup above.
+
+Running the receiver separately costs two accounts, a shared group on the
+state directory, and an environment file the group can read because both
+processes need the bridge token. Only the worker account needs access to
+WordPress and `wp-content/uploads`. The queue creates its directory with mode
+`700` and `queue.sqlite3` with mode `600` whatever the umask, so two accounts
+cannot share it without relaxing those modes or changing the code. Keep the
+single account unless you are prepared to make that change as well.
+
 ### Update the application
 
 Pause the worker timer and let an active worker finish before stopping the
@@ -229,8 +302,8 @@ the environment and state directory, and restart both services. Check
 sudo systemctl stop linkedin-mirror-worker.timer
 sudo systemctl status linkedin-mirror-worker.service
 sudo systemctl stop linkedin-mirror-receiver.service
-sudo -u linkedin-mirror -H git -C /opt/linkedin-mirror pull --ff-only
-sudo -u linkedin-mirror -H /opt/linkedin-mirror/.venv/bin/pip install \
+sudo -H git -C /opt/linkedin-mirror pull --ff-only
+sudo -H /opt/linkedin-mirror/.venv/bin/pip install \
   --editable /opt/linkedin-mirror gunicorn
 sudo systemctl start linkedin-mirror-receiver.service
 sudo systemctl start linkedin-mirror-worker.timer
@@ -238,9 +311,12 @@ sudo systemctl start linkedin-mirror-worker.timer
 
 Check `/status` after the restart, then let the timer run the worker again.
 
-Opening a version 4 queue adds the `seen_posts` table and sets
-`PRAGMA user_version` to 4; existing jobs and images are kept. Back up
-`queue.sqlite3` first if you want a rollback point.
+The queue applies ordered schema migrations when it is first opened after an
+upgrade. Back up `queue.sqlite3` before starting the new version; if a
+migration fails, the previous schema and its rows remain. A queue already at
+the current version opens without any schema change. See
+[Configuration](configuration.md#upgrading-the-queue) for the upgrade and
+rollback procedure.
 
 ### Preserve dates when publishing drafts
 
@@ -310,6 +386,19 @@ waiting for them, for example after a failed run. It doesn't need new posts.
 3. In **Find pending image downloads** and **Supply image download URLs**,
    replace the address and the token as before.
 4. Save it, unscheduled.
+
+### Keep the execution history private
+
+Both blueprints set `"confidential": false`, so Make may keep the input and
+output of every run in its execution history. For these scenarios that
+includes LinkedIn post text and signed image download URLs.
+
+Once the scenarios work, open each scenario's settings and turn on
+**Confidential data**. If your Make plan shows a separate **Store execution
+data** option, turn that off too. Confidential runs are also hidden from
+Make's logs, so do this after debugging; use the receiver's `/status` endpoint
+and `journalctl` for day-to-day checks. Changing the generator's default is a
+separate code change.
 
 ### Run the first test
 
