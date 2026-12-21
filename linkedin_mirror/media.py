@@ -11,9 +11,13 @@ def valid_download_url(url: str) -> bool:
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
-        return (parts.scheme == "https" and parts.port in (None, 443)
-                and not parts.username and not parts.password
-                and (host.endswith(".licdn.com") or host.endswith(".licdn-ei.com")))
+        return (
+            parts.scheme == "https"
+            and parts.port in (None, 443)
+            and not parts.username
+            and not parts.password
+            and (host.endswith(".licdn.com") or host.endswith(".licdn-ei.com"))
+        )
     except (ValueError, TypeError):
         return False
 

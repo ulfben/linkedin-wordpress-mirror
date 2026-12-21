@@ -4,7 +4,17 @@ from unittest.mock import patch
 
 from linkedin_mirror.model import ImageRef, Post, parse_post
 from linkedin_mirror.page_titles import fetch_html, public_address
-from linkedin_mirror.transform import Attachment, embed_youtube_links, image_extension, paragraph_block, parse_little, render_post, resolve_link, resolve_url, youtube_video_url
+from linkedin_mirror.transform import (
+    Attachment,
+    embed_youtube_links,
+    image_extension,
+    paragraph_block,
+    parse_little,
+    render_post,
+    resolve_link,
+    resolve_url,
+    youtube_video_url,
+)
 
 
 ORG = "urn:li:organization:12345"
@@ -13,8 +23,14 @@ IMAGE = "urn:li:image:ExampleA"
 
 
 def raw_post(urn=URN, commentary="A post", images=()):
-    raw = {"id": urn, "author": ORG, "visibility": "PUBLIC", "lifecycleState": "PUBLISHED",
-           "publishedAt": 1669550430000, "commentary": commentary}
+    raw = {
+        "id": urn,
+        "author": ORG,
+        "visibility": "PUBLIC",
+        "lifecycleState": "PUBLISHED",
+        "publishedAt": 1669550430000,
+        "commentary": commentary,
+    }
     if len(images) == 1:
         raw["content"] = {"media": {"id": images[0], "altText": "First image"}}
     elif images:
@@ -32,10 +48,13 @@ class TransformTests(unittest.TestCase):
         self.assertEqual(parse_post(raw_post(), ORG).published_at, datetime.fromtimestamp(1669550430, timezone.utc))
 
     def test_little_and_blank_lines(self):
-        self.assertEqual(parse_little(r"@[Example](urn:li:person:123) {hashtag|\#|dev} \(one\) dPJ\_u4ki"),
-                         "Example #dev (one) dPJ_u4ki")
-        self.assertEqual(parse_little(r"\@[Name](urn:li:person:1) @[A\] B](urn:li:person:2)"),
-                         "@[Name](urn:li:person:1) A] B")
+        self.assertEqual(
+            parse_little(r"@[Example](urn:li:person:123) {hashtag|\#|dev} \(one\) dPJ\_u4ki"),
+            "Example #dev (one) dPJ_u4ki",
+        )
+        self.assertEqual(
+            parse_little(r"\@[Name](urn:li:person:1) @[A\] B](urn:li:person:2)"), "@[Name](urn:li:person:1) A] B"
+        )
         post = parse_post(raw_post(commentary="Svenska & <text>\nNext line\n\u00a0\n   \nNästa stycke"), ORG)
         title, html, featured = render_post(post, [], resolver=lambda url: url)
         self.assertEqual(title, "Svenska & <text>")
@@ -45,8 +64,10 @@ class TransformTests(unittest.TestCase):
         self.assertNotIn("\\n", html)
 
     def test_organization_links_and_person_tag_omission(self):
-        commentary = ("Organized by @[Science & Games](urn:li:organization:123) and @[Alex Example](urn:li:person:friend).\n\n"
-                      "Welcome!\n\n@[One Person](urn:li:person:one) @[Another Person](urn:li:person:two)")
+        commentary = (
+            "Organized by @[Science & Games](urn:li:organization:123) and @[Alex Example](urn:li:person:friend).\n\n"
+            "Welcome!\n\n@[One Person](urn:li:person:one) @[Another Person](urn:li:person:two)"
+        )
         post = parse_post(raw_post(commentary=commentary), ORG)
         _, html, _ = render_post(post, [])
         self.assertIn('<a href="https://www.linkedin.com/company/123/">Science &amp; Games</a>', html)
@@ -58,15 +79,20 @@ class TransformTests(unittest.TestCase):
         self.assertIn("One Person Another Person", retained)
 
     def test_person_mentions_in_substantive_paragraphs_and_mixed_lists(self):
-        for paragraph in ["Thanks @[Alex](urn:li:person:a)", "@[Alex](urn:li:person:a) @[Org](urn:li:organization:123)",
-                          r"\@[Alex](urn:li:person:a)"]:
+        for paragraph in [
+            "Thanks @[Alex](urn:li:person:a)",
+            "@[Alex](urn:li:person:a) @[Org](urn:li:organization:123)",
+            r"\@[Alex](urn:li:person:a)",
+        ]:
             post = parse_post(raw_post(commentary="Body\n\n" + paragraph), ORG)
             _, html, _ = render_post(post, [])
             self.assertIn("Alex", html)
 
     def test_escaped_person_identifiers_in_trailing_tag_lists(self):
-        commentary = ("Body with @[Someone](urn:li:person:inside\\_text).\n\n"
-                      r"@[First Tag](urn:li:person:opaque\_identifier) @[Second Tag](urn:li:person:another-\_) ")
+        commentary = (
+            "Body with @[Someone](urn:li:person:inside\\_text).\n\n"
+            r"@[First Tag](urn:li:person:opaque\_identifier) @[Second Tag](urn:li:person:another-\_) "
+        )
         post = parse_post(raw_post(commentary=commentary), ORG)
         _, html, _ = render_post(post, [])
         self.assertIn("Body with Someone.", html)
@@ -74,7 +100,9 @@ class TransformTests(unittest.TestCase):
         self.assertNotIn("Second Tag", html)
 
     def test_short_heading_includes_descriptive_next_line(self):
-        post = parse_post(raw_post(commentary="Join us!\nSUBSTITUTE LECTURER IN GAME DESIGN\nhttps://example.test/job"), ORG)
+        post = parse_post(
+            raw_post(commentary="Join us!\nSUBSTITUTE LECTURER IN GAME DESIGN\nhttps://example.test/job"), ORG
+        )
         title, html, _ = render_post(post, [])
         self.assertEqual(title, "Join us! – SUBSTITUTE LECTURER IN GAME DESIGN")
         self.assertIn("Join us!<br />SUBSTITUTE LECTURER IN GAME DESIGN", html)
@@ -86,17 +114,27 @@ class TransformTests(unittest.TestCase):
 
         def fetch(url, timeout):
             calls.append(url)
-            return None, ('<link rel="canonical" href="https://www.linkedin.com">'
-                          '<a href="https://example.test/registration?utm_source=li&amp;event=42" '
-                          'data-tracking-control-name="external_url_click">Continue</a>')
+            return None, (
+                '<link rel="canonical" href="https://www.linkedin.com">'
+                '<a href="https://example.test/registration?utm_source=li&amp;event=42" '
+                'data-tracking-control-name="external_url_click">Continue</a>'
+            )
 
         result = resolve_url("https://lnkd.in/test", fetch=fetch)
         self.assertEqual(result, "https://example.test/registration?event=42")
         self.assertEqual(calls, ["https://lnkd.in/test"])
         self.assertEqual(resolve_url("https://lnkd.in/failed", fetch=lambda *_: (None, "")), "https://lnkd.in/failed")
-        post = parse_post(raw_post(commentary="(<https://example.test/page?a=1&utm_source=li&b=2>) https://example.test/wiki/Topic_(game)."), ORG)
+        post = parse_post(
+            raw_post(
+                commentary="(<https://example.test/page?a=1&utm_source=li&b=2>) https://example.test/wiki/Topic_(game)."
+            ),
+            ORG,
+        )
         _, html, _ = render_post(post, [])
-        self.assertIn('href="https://example.test/page?a=1&amp;b=2">https://example.test/page?a=1&amp;utm_source=li&amp;b=2</a>', html)
+        self.assertIn(
+            'href="https://example.test/page?a=1&amp;b=2">https://example.test/page?a=1&amp;utm_source=li&amp;b=2</a>',
+            html,
+        )
         self.assertIn('href="https://example.test/wiki/Topic_(game)">https://example.test/wiki/Topic_(game)</a>.', html)
 
     def test_expanded_link_uses_page_headline_and_clean_final_url(self):
@@ -109,8 +147,10 @@ class TransformTests(unittest.TestCase):
             calls.append(url)
             if len(calls) == 1:
                 return "/article?item=2&utm_source=redirect", ""
-            return None, ('<title>Site title</title><meta property="og:title" content="Social title">'
-                          '<h1>Games &amp; Innovation <span>2026</span></h1>')
+            return None, (
+                '<title>Site title</title><meta property="og:title" content="Social title">'
+                "<h1>Games &amp; Innovation <span>2026</span></h1>"
+            )
 
         resolver = lambda url: resolve_link(url, fetch=lambda *_: (initial, ""), page_fetch=page_fetch)
         post = parse_post(raw_post(commentary=f"Read more: {short}. https://example.test/direct"), ORG)
@@ -123,32 +163,51 @@ class TransformTests(unittest.TestCase):
         short = "https://lnkd.in/test"
         target = "https://example.test/article"
         fetch = lambda *_: (target, "")
-        for html, label in [("<meta property='og:title' content='Shared &amp; useful'>", "Shared & useful"),
-                            ("<title>Document title</title>", "Document title"), ("", target)]:
+        for html, label in [
+            ("<meta property='og:title' content='Shared &amp; useful'>", "Shared & useful"),
+            ("<title>Document title</title>", "Document title"),
+            ("", target),
+        ]:
             self.assertEqual(resolve_link(short, fetch=fetch, page_fetch=lambda *_: (None, html)), (target, label))
-        self.assertEqual(resolve_link(short, fetch=fetch, page_fetch=lambda *_: ("file:///etc/passwd", "")), (target, target))
+        self.assertEqual(
+            resolve_link(short, fetch=fetch, page_fetch=lambda *_: ("file:///etc/passwd", "")), (target, target)
+        )
         self.assertEqual(resolve_link(short, fetch=lambda *_: (None, "")), (short, short))
 
     def test_page_fetch_refuses_non_public_addresses(self):
         for address in ("127.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "::ffff:10.0.0.1", "224.0.0.1"):
             self.assertFalse(public_address(address))
         self.assertTrue(public_address("8.8.8.8"))
-        with patch("linkedin_mirror.page_titles.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("127.0.0.1", 443))]), \
-             patch("linkedin_mirror.page_titles.socket.socket") as connect:
+        with (
+            patch("linkedin_mirror.page_titles.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("127.0.0.1", 443))]),
+            patch("linkedin_mirror.page_titles.socket.socket") as connect,
+        ):
             with self.assertRaises(OSError):
                 fetch_html("https://example.test/", 1)
             connect.assert_not_called()
 
     def test_youtube_links_render_as_native_embed_blocks(self):
-        post = parse_post(raw_post(commentary=("Watch the talk: https://youtu.be/Example0123?t=42\n\n"
-                                             "https://www.youtube.com/watch?v=Example0456&feature=youtu.be")), ORG)
+        post = parse_post(
+            raw_post(
+                commentary=(
+                    "Watch the talk: https://youtu.be/Example0123?t=42\n\n"
+                    "https://www.youtube.com/watch?v=Example0456&feature=youtu.be"
+                )
+            ),
+            ORG,
+        )
         _, html, _ = render_post(post, [], resolver=lambda url: url)
         self.assertIn(paragraph_block("Watch the talk:"), html)
         self.assertEqual(html.count("<!-- wp:embed "), 2)
         self.assertIn('"url":"https://www.youtube.com/watch?v=Example0123\\u0026t=42"', html)
         self.assertIn('"type":"video","providerNameSlug":"youtube","responsive":true', html)
-        self.assertIn('class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube wp-embed-aspect-16-9 wp-has-aspect-ratio"', html)
-        self.assertIn('<div class="wp-block-embed__wrapper">\nhttps://www.youtube.com/watch?v=Example0123&amp;t=42\n</div>', html)
+        self.assertIn(
+            'class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube wp-embed-aspect-16-9 wp-has-aspect-ratio"',
+            html,
+        )
+        self.assertIn(
+            '<div class="wp-block-embed__wrapper">\nhttps://www.youtube.com/watch?v=Example0123&amp;t=42\n</div>', html
+        )
         self.assertNotIn("feature=youtu.be", html)
 
     def test_resolved_youtube_links_and_inline_text(self):
@@ -163,8 +222,13 @@ class TransformTests(unittest.TestCase):
         self.assertEqual(embed_youtube_links(html), html)
 
     def test_existing_youtube_link_migration_preserves_other_blocks(self):
-        original = (paragraph_block('Watch now: <a href="https://www.youtube.com/watch?v=Example0123&amp;feature=youtu.be">Video</a>  ')
-                    + "\n\n" + paragraph_block('<a href="https://example.test/">Other link</a>'))
+        original = (
+            paragraph_block(
+                'Watch now: <a href="https://www.youtube.com/watch?v=Example0123&amp;feature=youtu.be">Video</a>  '
+            )
+            + "\n\n"
+            + paragraph_block('<a href="https://example.test/">Other link</a>')
+        )
         converted = embed_youtube_links(original)
         self.assertIn(paragraph_block("Watch now:"), converted)
         self.assertIn(paragraph_block('<a href="https://example.test/">Other link</a>'), converted)
@@ -172,11 +236,17 @@ class TransformTests(unittest.TestCase):
         self.assertEqual(embed_youtube_links(converted), converted)
 
     def test_only_real_youtube_video_urls_become_embeds(self):
-        for url in ("https://youtube.com.evil.example/watch?v=Example0123", "https://youtube.com/@example",
-                    "https://www.youtube.com/watch?v=invalid", "https://person@youtube.com/watch?v=Example0123"):
+        for url in (
+            "https://youtube.com.evil.example/watch?v=Example0123",
+            "https://youtube.com/@example",
+            "https://www.youtube.com/watch?v=invalid",
+            "https://person@youtube.com/watch?v=Example0123",
+        ):
             self.assertIsNone(youtube_video_url(url))
-        self.assertEqual(youtube_video_url("https://www.youtube.com/shorts/Example0123"),
-                         "https://www.youtube.com/watch?v=Example0123")
+        self.assertEqual(
+            youtube_video_url("https://www.youtube.com/shorts/Example0123"),
+            "https://www.youtube.com/watch?v=Example0123",
+        )
 
     def test_full_size_linked_image_blocks_and_order(self):
         post = parse_post(raw_post(images=(IMAGE, "urn:li:image:ExampleB")), ORG)
@@ -185,7 +255,9 @@ class TransformTests(unittest.TestCase):
         _, html, featured = render_post(post, [first, second])
         self.assertEqual(featured, 42)
         self.assertIn('"id":42,"sizeSlug":"full","linkDestination":"media"', html)
-        self.assertIn('<a href="https://example.test/a.jpg?x=1&amp;y=2"><img src="https://example.test/a.jpg?x=1&amp;y=2"', html)
+        self.assertIn(
+            '<a href="https://example.test/a.jpg?x=1&amp;y=2"><img src="https://example.test/a.jpg?x=1&amp;y=2"', html
+        )
         self.assertLess(html.index("wp-image-42"), html.index("wp-image-43"))
         self.assertTrue(html.endswith("Originally posted on LinkedIn</a></em></p>\n<!-- /wp:paragraph -->"))
         with self.assertRaises(ValueError):
@@ -194,8 +266,13 @@ class TransformTests(unittest.TestCase):
             render_post(post, [first])
 
     def test_file_signatures(self):
-        for sample, expected in [(b"\xff\xd8\xff", "jpg"), (b"\x89PNG\r\n\x1a\n", "png"),
-                                 (b"GIF89a", "gif"), (b"RIFF0000WEBP", "webp"), (b"0000ftypavif", "avif")]:
+        for sample, expected in [
+            (b"\xff\xd8\xff", "jpg"),
+            (b"\x89PNG\r\n\x1a\n", "png"),
+            (b"GIF89a", "gif"),
+            (b"RIFF0000WEBP", "webp"),
+            (b"0000ftypavif", "avif"),
+        ]:
             self.assertEqual(image_extension(sample), expected)
         with self.assertRaises(ValueError):
             image_extension(b"<html>")

@@ -8,8 +8,9 @@ from .model import ImageRef, parse_post
 from .transform import Attachment, render_post
 
 
-def process_one(queue, wordpress, directory: Path, *, downloader=download_image,
-                resolver=None, omit_trailing_people=True) -> bool:
+def process_one(
+    queue, wordpress, directory: Path, *, downloader=download_image, resolver=None, omit_trailing_people=True
+) -> bool:
     claimed = queue.claim()
     if claimed is None:
         return False
@@ -22,8 +23,13 @@ def process_one(queue, wordpress, directory: Path, *, downloader=download_image,
         if existing:
             queue.finish(urn, existing)
             return True
-        post = replace(post, images=tuple(ImageRef(ref.urn, ref.alt or row["alt_text"] or "")
-                                          for ref, row in zip(post.images, images, strict=True)))
+        post = replace(
+            post,
+            images=tuple(
+                ImageRef(ref.urn, ref.alt or row["alt_text"] or "")
+                for ref, row in zip(post.images, images, strict=True)
+            ),
+        )
         attachments = []
         with tempfile.TemporaryDirectory(dir=directory) as work:
             for image, row in zip(post.images, images, strict=True):
@@ -38,7 +44,9 @@ def process_one(queue, wordpress, directory: Path, *, downloader=download_image,
                         attachment = wordpress.import_image(post, image, row["position"], path, extension)
                     queue.record_attachment(urn, row["position"], attachment.id, attachment.url)
                 attachments.append(attachment)
-            title, content, featured = render_post(post, attachments, resolver, omit_trailing_people=omit_trailing_people)
+            title, content, featured = render_post(
+                post, attachments, resolver, omit_trailing_people=omit_trailing_people
+            )
             wp_id = wordpress.create_draft(post, title, content, featured)
             queue.finish(urn, wp_id)
         return True

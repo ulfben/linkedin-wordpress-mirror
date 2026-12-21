@@ -56,12 +56,18 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
     if parts.query:
         path += "?" + quote(parts.query, safe="/%?:@!$&'()*+,;=-._~")
     try:
-        connection.request("GET", path, headers={"User-Agent": "LinkedInWordPressMirror/0.1",
-                                                "Accept": "text/html,application/xhtml+xml"})
+        connection.request(
+            "GET",
+            path,
+            headers={"User-Agent": "LinkedInWordPressMirror/0.1", "Accept": "text/html,application/xhtml+xml"},
+        )
         with connection.getresponse() as response:
             if 300 <= response.status < 400:
                 return response.getheader("Location"), ""
-            if response.status != 200 or response.headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
+            if response.status != 200 or response.headers.get_content_type() not in (
+                "text/html",
+                "application/xhtml+xml",
+            ):
                 return None, ""
             body = bytearray()
             while len(body) < MAX_HTML_BYTES and monotonic() < deadline:

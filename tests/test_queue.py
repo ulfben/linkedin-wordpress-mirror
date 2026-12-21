@@ -19,9 +19,16 @@ def batch(*posts):
 
 
 def image_batch(urn=IMAGE, expires=None):
-    return {"results": {urn: {"id": urn, "status": "AVAILABLE",
-                              "downloadUrl": "https://media.licdn.com/example.jpg?signature=test",
-                              "downloadUrlExpiresAt": expires or int(time.time() * 1000) + 3600000}}}
+    return {
+        "results": {
+            urn: {
+                "id": urn,
+                "status": "AVAILABLE",
+                "downloadUrl": "https://media.licdn.com/example.jpg?signature=test",
+                "downloadUrlExpiresAt": expires or int(time.time() * 1000) + 3600000,
+            }
+        }
+    }
 
 
 class FakeWordPress:
@@ -79,7 +86,9 @@ class QueueTests(unittest.TestCase):
     def test_multiple_images_wait_for_all_then_resume_without_duplicate_uploads(self):
         second = "urn:li:image:ExampleB"
         prepared = self.queue.prepare(batch(raw_post(images=(IMAGE, second))))
-        self.assertEqual(prepared["image_batches"], [{"ids_query": "List(urn%3Ali%3Aimage%3AExampleA,urn%3Ali%3Aimage%3AExampleB)"}])
+        self.assertEqual(
+            prepared["image_batches"], [{"ids_query": "List(urn%3Ali%3Aimage%3AExampleA,urn%3Ali%3Aimage%3AExampleB)"}]
+        )
         self.queue.supply_images(image_batch(IMAGE))
         self.assertEqual(self.queue.status(), {"pending": 1})
         self.queue.supply_images(image_batch(second))
@@ -109,7 +118,9 @@ class QueueTests(unittest.TestCase):
         with self.queue.connect() as db:
             db.execute("UPDATE images SET expires=0")
         self.assertIsNone(self.queue.claim())
-        self.assertEqual(self.queue.prepare({"results": {}})["image_batches"], [{"ids_query": "List(urn%3Ali%3Aimage%3AExampleA)"}])
+        self.assertEqual(
+            self.queue.prepare({"results": {}})["image_batches"], [{"ids_query": "List(urn%3Ali%3Aimage%3AExampleA)"}]
+        )
 
     def test_existing_wordpress_import_is_reused(self):
         self.queue.prepare(batch(raw_post()))
@@ -137,9 +148,17 @@ class QueueTests(unittest.TestCase):
         def call(auth):
             payload = json.dumps(batch(raw_post())).encode()
             status = []
-            result = app({"HTTP_AUTHORIZATION": auth, "REQUEST_METHOD": "POST", "PATH_INFO": "/prepare",
-                          "CONTENT_TYPE": "application/json", "CONTENT_LENGTH": str(len(payload)),
-                          "wsgi.input": BytesIO(payload)}, lambda value, headers: status.append(value))
+            result = app(
+                {
+                    "HTTP_AUTHORIZATION": auth,
+                    "REQUEST_METHOD": "POST",
+                    "PATH_INFO": "/prepare",
+                    "CONTENT_TYPE": "application/json",
+                    "CONTENT_LENGTH": str(len(payload)),
+                    "wsgi.input": BytesIO(payload),
+                },
+                lambda value, headers: status.append(value),
+            )
             return status[0], json.loads(b"".join(result))
 
         self.assertEqual(call("Bearer wrong")[0], "401 Unauthorized")
