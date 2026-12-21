@@ -39,7 +39,7 @@ def download_image(
         if remaining <= 0:
             raise TimeoutError("Image download timed out")
         try:
-            response = request_without_redirects(url, min(IMAGE_TIMEOUT, remaining))
+            response = request_without_redirects(url, min(IMAGE_TIMEOUT, remaining), "Image download timed out")
             break
         except HTTPError as exc:
             with exc:
