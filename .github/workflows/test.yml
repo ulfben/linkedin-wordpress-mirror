@@ -14,13 +14,55 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m unittest discover -s tests -v
+      - name: Install coverage
+        if: matrix.python-version == '3.12'
+        run: python -m pip install 'coverage>=7'
+      - name: Tests with branch coverage
+        if: matrix.python-version == '3.12'
+        run: |
+          python -m coverage run --branch -m unittest discover -s tests -v
+          python -m coverage report --show-missing
+      - name: Tests
+        if: matrix.python-version != '3.12'
+        run: python -m unittest discover -s tests -v
+
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip build
+      - run: python -m build --wheel
+      - name: Check the wheel contains the PHP adapters
+        run: |
+          python - <<'PY'
+          import glob
+          import zipfile
+
+          wheel = glob.glob("dist/*.whl")[0]
+          with zipfile.ZipFile(wheel) as archive:
+              names = archive.namelist()
+          assert "linkedin_mirror/wordpress.php" in names, names
+          assert any(
+              name.endswith("share/linkedin-wordpress-mirror/linkedin-mirror-dates.php") for name in names
+          ), names
+          PY
+      - name: Install the wheel in a clean environment
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/python -m pip install --upgrade pip
+          /tmp/wheel-venv/bin/python -m pip install dist/*.whl
+          cd /tmp
+          /tmp/wheel-venv/bin/linkedin-wordpress-mirror --help
+          /tmp/wheel-venv/bin/python -c "import linkedin_mirror; print(linkedin_mirror.__file__)"
 
   wordpress:
     runs-on: ubuntu-24.04 # PHP 8.3 packages; ubuntu-latest no longer has them
