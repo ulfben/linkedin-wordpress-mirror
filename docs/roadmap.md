@@ -117,6 +117,9 @@ import.
 - [x] Pull-request CI runs once, and Dependabot also updates the Python
       development dependencies.
       [#31](https://github.com/ulfben/linkedin-wordpress-mirror/pull/31)
+- [x] Links to error pages, such as closed job ads, show their address
+      instead of the error page's title.
+      [#33](https://github.com/ulfben/linkedin-wordpress-mirror/pull/33)
 
 ## 6. Tests against a real WordPress
 
