@@ -49,8 +49,9 @@ Done in [#3](https://github.com/ulfben/linkedin-wordpress-mirror/pull/3).
 
 Each fix comes with a test that fails without it.
 
-- [ ] A post LinkedIn can't return, or one with unexpected metadata, no
+- [x] A post LinkedIn can't return, or one with unexpected metadata, no
       longer blocks the other posts in its batch.
+      [#6](https://github.com/ulfben/linkedin-wordpress-mirror/pull/6)
 - [ ] A job that keeps failing stops being retried, and its error says what
       went wrong.
 - [ ] An image that is permanently unavailable no longer leaves its post
