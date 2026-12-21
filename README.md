@@ -89,6 +89,8 @@ python -m unittest discover -s tests -v
 
 The tests use synthetic LinkedIn data and a fake WordPress adapter, so you don't need any external services or credentials. They cover text formatting, mentions, redirects, media formats, multi-image ordering, authentication, queue recovery and retrying failed imports without creating duplicates.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setting up the development tools, running all the checks and what a pull request needs.
+
 The Make blueprints are checked into the repository. If you need to regenerate them:
 
 ```sh
