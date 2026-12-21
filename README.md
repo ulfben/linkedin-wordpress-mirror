@@ -65,8 +65,6 @@ You'll need:
 - A Make account. The free plan is enough.
 - A LinkedIn account that is an admin of your organisation's page.
 
-There's nothing to set up on LinkedIn: no developer account, app or API access. You sign in to LinkedIn from Make, and Make does the rest.
-
 The importer itself uses only the Python standard library.
 
 The repository includes:

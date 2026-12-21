@@ -251,10 +251,8 @@ The plugin preserves dates on imports pending review too. If you want to use a d
 
 ## 3. Set up Make
 
-Make talks to LinkedIn for you, through its built-in LinkedIn connection.
-You don't need a LinkedIn developer account, an app or API access: signing in
-to LinkedIn from Make is all it takes. The receiver and worker never call
-LinkedIn themselves.
+Make fetches the posts from LinkedIn through its built-in LinkedIn
+connection. The receiver and worker never call LinkedIn themselves.
 
 ### What you need
 
