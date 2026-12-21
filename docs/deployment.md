@@ -23,7 +23,7 @@ Run these commands as root. They create a system user with no login shell,
 the checkout directory and the private state directory:
 
 ```sh
-sudo useradd --system --home-dir /opt/linkedin-mirror \
+sudo useradd --system --user-group --home-dir /opt/linkedin-mirror \
   --shell /usr/sbin/nologin linkedin-mirror
 sudo install -d -m 750 -o linkedin-mirror -g linkedin-mirror \
   /opt/linkedin-mirror
@@ -34,13 +34,13 @@ sudo install -d -m 750 -o root -g linkedin-mirror /etc/linkedin-mirror
 
 Give the service user access to the WordPress installation. It must be able
 to read the site, run WP-CLI against it and write `wp-content/uploads`. The
-exact group and permissions depend on the site. For a typical installation
-owned by `www-data`:
+exact group and permissions depend on the site. For a dedicated test
+installation owned by `www-data`:
 
 ```sh
 sudo usermod -aG www-data linkedin-mirror
-sudo chgrp www-data /var/www/example/public_html/wp-content/uploads
-sudo chmod g+ws /var/www/example/public_html/wp-content/uploads
+sudo chgrp -R www-data /var/www/example/public_html/wp-content/uploads
+sudo chmod -R g+ws /var/www/example/public_html/wp-content/uploads
 sudo -u linkedin-mirror -H test -w \
   /var/www/example/public_html/wp-content/uploads
 ```
@@ -234,7 +234,7 @@ Check `/status` after the restart, then let the timer run the worker again.
 
 ### Preserve dates when publishing drafts
 
-WordPress bulk publishing resets the publication dates of drafts. The optional [LinkedIn Mirror Dates plugin](../linkedin_mirror/linkedin-mirror-dates.php) preserves the saved historical date when a completed imported draft is first published, including through bulk edit. Install the PHP file in the site's plugins directory and activate it:
+WordPress bulk publishing resets the publication dates of drafts. The recommended [LinkedIn Mirror Dates plugin](../linkedin_mirror/linkedin-mirror-dates.php) preserves the saved historical date when a completed imported draft is first published, including through bulk edit. Install the PHP file in the site's plugins directory and activate it:
 
 ```sh
 cp linkedin_mirror/linkedin-mirror-dates.php /var/www/example/public_html/wp-content/plugins/
@@ -357,8 +357,8 @@ creates the draft.
 
 ### Import and configure the recovery scenario
 
-The recovery scenario refreshes expired image download URLs and returns
-interrupted jobs to the queue. It works with no new posts.
+The recovery scenario refreshes expired image download URLs and asks for new
+ones. It works with no new posts.
 
 1. Create another scenario and import `make/recovery.blueprint.json`. Leave it
    unscheduled.
@@ -389,8 +389,8 @@ interrupted jobs to the queue. It works with no new posts.
 
    The response counts jobs by state. A post with images stays `pending`
    until `/images` has supplied URLs, then becomes `ready`. The worker changes
-   it to `imported` after creating the draft. `python -m linkedin_mirror
-   status` prints the same counts locally.
+   it to `imported` after creating the draft.
+   `python -m linkedin_mirror status` prints the same counts locally.
 5. Open the draft in WordPress. Check its title, publication date, text,
    links, image order and featured image against the original post.
 

@@ -46,9 +46,9 @@ proxy under a dedicated path. Do not bind the receiver to a public address.
 The proxy must forward the `Authorization` header.
 
 The receiver accepts only JSON POST bodies, rejects bodies larger than 4 MiB,
-and returns `404` for unknown endpoints. A valid token can queue posts and
-image URLs and can make the worker create WordPress drafts. It cannot publish
-them.
+and returns `404` for authenticated requests to unknown endpoints. A valid
+token can queue posts and image URLs and can make the worker create WordPress
+drafts. It cannot publish them.
 
 ## File permissions
 
@@ -89,9 +89,10 @@ Two current limits matter:
 
 Images are fetched only from HTTPS hosts under `*.licdn.com` or
 `*.licdn-ei.com`, on port 443, with redirects checked, and with a 25 MiB
-limit. Page-title fetches use only globally routable addresses, do not follow
-redirects internally, and stop at 512 KiB. Short-link resolution follows only
-LinkedIn's short-link and safety redirects.
+limit. Page-title fetches use only globally routable addresses and stop at
+512 KiB; redirects are followed as separate requests, and each target is
+checked the same way. Short-link resolution follows only LinkedIn's
+short-link and safety redirects.
 
 ## Report a vulnerability
 

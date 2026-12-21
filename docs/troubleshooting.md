@@ -53,8 +53,8 @@ A `pending` job is waiting for an image URL, or for the worker to retry it.
 `ready` means all image URLs are present and the worker has not claimed the
 job yet.
 
-- Run the recovery scenario to refresh expired image URLs and return
-  interrupted jobs to `pending`.
+- Run the recovery scenario to refresh expired image URLs; a job whose URLs
+  have expired becomes `pending` again.
 - Check the timer: `systemctl status linkedin-mirror-worker.timer`. Run one
   worker pass with `sudo systemctl start linkedin-mirror-worker.service`.
 - Check the worker log for `Import of <urn> failed: <ExceptionClass>`. The
@@ -117,8 +117,9 @@ Run the recovery scenario again after the image becomes available.
 
 The importer looks up an existing post by its LinkedIn URN, its slug and the
 attribution at the end of its text. If several posts match, WordPress
-returns `Multiple WordPress posts match this LinkedIn source`, the worker
-records `WordPressError`, and the job stays pending.
+reports `Multiple WordPress posts match this LinkedIn source`. The worker
+records only `WordPressError`, so run the lookup by hand to see that message.
+The job stays pending.
 
 Inspect the drafts and their `_linkedin_mirror_source` metadata, keep one
 copy, and remove or merge the others deliberately. Media titles are derived
