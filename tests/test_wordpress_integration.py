@@ -9,7 +9,7 @@ from pathlib import Path
 
 from linkedin_mirror.model import ImageRef, Post
 from linkedin_mirror.render import render_post
-from linkedin_mirror.wordpress import WordPress
+from linkedin_mirror.wordpress import WordPress, WordPressError
 
 WORDPRESS_PATH = os.environ.get("WORDPRESS_TEST_PATH")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -195,3 +195,35 @@ class WordPressIntegrationTests(unittest.TestCase):
             self.adapter.call("find_post", urn=legacy.urn, slug=legacy.slug),
             {"id": legacy_id, "complete": True},
         )
+
+    def test_find_post_checks_every_content_match(self):
+        source_url = f"https://www.linkedin.com/feed/update/{self.urn}/"
+        mention = f'<!-- wp:paragraph --><p>See <a href="{source_url}">this update</a>.</p><!-- /wp:paragraph -->'
+        first_id = self.create_post(mention, title="Unrelated draft one")
+        self.create_post(mention, title="Unrelated draft two")
+
+        import_post = self.make_post("The genuine legacy import.")
+        _, import_content, _ = render_post(import_post, [])
+        import_id = self.create_post(import_content, status="publish", title="Genuine legacy import")
+
+        self.assertEqual(
+            self.adapter.call("find_post", urn=import_post.urn, slug=import_post.slug),
+            {"id": import_id, "complete": True},
+        )
+
+        self.wp("post", "delete", str(first_id), "--force")
+        self.assertEqual(
+            self.adapter.call("find_post", urn=import_post.urn, slug=import_post.slug),
+            {"id": import_id, "complete": True},
+        )
+
+    def test_find_post_refuses_two_matching_legacy_imports(self):
+        first = self.make_post("First legacy import.")
+        second = self.make_post("Second legacy import.")
+        for post, title in ((first, "First legacy import"), (second, "Second legacy import")):
+            _, content, _ = render_post(post, [])
+            self.create_post(content, status="publish", title=title)
+
+        with self.assertRaises(WordPressError) as caught:
+            self.adapter.call("find_post", urn=first.urn, slug=first.slug)
+        self.assertIn("Multiple WordPress posts match this LinkedIn source", str(caught.exception))
