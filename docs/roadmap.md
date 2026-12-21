@@ -73,8 +73,9 @@ Each fix comes with a test that fails without it.
 - [x] Fetching page titles refuses every form of internal address,
       including IPv6 transition addresses.
       [#14](https://github.com/ulfben/linkedin-wordpress-mirror/pull/14)
-- [ ] Each shortened link gets its own time limit, so a post with many links
+- [x] Each shortened link gets its own time limit, so a post with many links
       doesn't lose the titles of the last ones.
+      [#15](https://github.com/ulfben/linkedin-wordpress-mirror/pull/15)
 
 ## 4. Code structure
 
