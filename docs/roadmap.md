@@ -62,8 +62,9 @@ Each fix comes with a test that fails without it.
       [#9](https://github.com/ulfben/linkedin-wordpress-mirror/pull/9)
 - [x] WP-CLI errors reach the log, and stray output can't break the import.
       [#10](https://github.com/ulfben/linkedin-wordpress-mirror/pull/10)
-- [ ] A post deleted in WordPress while the importer looks for duplicates
+- [x] A post deleted in WordPress while the importer looks for duplicates
       no longer causes a PHP error.
+      [#11](https://github.com/ulfben/linkedin-wordpress-mirror/pull/11)
 - [ ] A busy queue returns "try again", and a server error is no longer
       reported as invalid JSON.
 - [ ] The state directory and database are private whatever the umask.
