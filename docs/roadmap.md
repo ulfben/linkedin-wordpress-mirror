@@ -55,8 +55,9 @@ Each fix comes with a test that fails without it.
 - [x] A job that keeps failing stops being retried, and its error says what
       went wrong.
       [#7](https://github.com/ulfben/linkedin-wordpress-mirror/pull/7)
-- [ ] An image that is permanently unavailable no longer leaves its post
+- [x] An image that is permanently unavailable no longer leaves its post
       pending without explanation.
+      [#8](https://github.com/ulfben/linkedin-wordpress-mirror/pull/8)
 - [ ] Square brackets in post text can't become WordPress shortcodes.
 - [ ] WP-CLI errors reach the log, and stray output can't break the import.
 - [ ] A post deleted in WordPress while the importer looks for duplicates
