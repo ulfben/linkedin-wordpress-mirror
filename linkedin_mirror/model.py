@@ -1,7 +1,6 @@
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import re
-
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 POST_URN = re.compile(r"urn:li:(?:share|ugcPost):[0-9]+\Z")
 IMAGE_URN = re.compile(r"urn:li:image:[A-Za-z0-9_-]+\Z")
@@ -66,7 +65,7 @@ def parse_post(raw: dict, organization: str) -> Post | None:
                 raise ValueError("Image alternative text must be text")
             images.append(ImageRef(image_urn, alt))
     try:
-        date = datetime.fromtimestamp(published / 1000, tz=timezone.utc)
+        date = datetime.fromtimestamp(published / 1000, tz=UTC)
     except (ValueError, OverflowError, OSError) as exc:
         raise ValueError("Invalid LinkedIn publication date") from exc
     return Post(urn, commentary, date, tuple(images))

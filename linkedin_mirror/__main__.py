@@ -32,8 +32,14 @@ def build_app(queue: Queue, token: str):
     def app(environ, start_response):
         def respond(status, payload):
             data = json.dumps(payload).encode("utf-8")
-            start_response(status, [("Content-Type", "application/json"), ("Content-Length", str(len(data))),
-                                    ("Cache-Control", "no-store")])
+            start_response(
+                status,
+                [
+                    ("Content-Type", "application/json"),
+                    ("Content-Length", str(len(data))),
+                    ("Cache-Control", "no-store"),
+                ],
+            )
             return [data]
 
         supplied = environ.get("HTTP_AUTHORIZATION", "")
@@ -57,7 +63,9 @@ def build_app(queue: Queue, token: str):
             result = queue.prepare(payload) if path == "/prepare" else queue.supply_images(payload)
             return respond("200 OK", result)
         except (ValueError, TypeError, AttributeError) as exc:
-            return respond("400 Bad Request", {"error": str(exc) if type(exc) is ValueError else "Invalid JSON payload"})
+            return respond(
+                "400 Bad Request", {"error": str(exc) if type(exc) is ValueError else "Invalid JSON payload"}
+            )
 
     return app
 
@@ -72,9 +80,13 @@ def run_worker(queue):
     import fcntl
 
     state = queue.path.parent
-    wordpress = WordPress(required("WORDPRESS_PATH"), int(required("WORDPRESS_AUTHOR_ID")),
-                          int(os.environ.get("WORDPRESS_CATEGORY_ID", 0)), int(os.environ.get("WORDPRESS_TAG_ID", 0)),
-                          os.environ.get("WP_CLI", "wp"))
+    wordpress = WordPress(
+        required("WORDPRESS_PATH"),
+        int(required("WORDPRESS_AUTHOR_ID")),
+        int(os.environ.get("WORDPRESS_CATEGORY_ID", "0")),
+        int(os.environ.get("WORDPRESS_TAG_ID", "0")),
+        os.environ.get("WP_CLI", "wp"),
+    )
     omit_people = os.environ.get("OMIT_TRAILING_PERSON_TAGS", "true").lower() != "false"
     with (state / "worker.lock").open("a") as lock:
         try:

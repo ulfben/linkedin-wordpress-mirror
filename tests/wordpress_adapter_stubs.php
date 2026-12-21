@@ -14,7 +14,15 @@ class TestWpdb {
     public $postmeta = 'wp_postmeta';
     public function esc_like($value) { return $value; }
     public function prepare($query, ...$args) { return $query; }
-    public function get_col($query) { return getenv('LM_TEST_CASE') === 'new' ? [] : [42]; }
+    public function get_col($query) {
+        $case = getenv('LM_TEST_CASE');
+        if (strpos($query, "post_type='attachment'") !== false) {
+            return in_array($case, ['find_image', 'import_reuse'], true) ? [77] : [];
+        }
+        if ($case === 'new') { return []; }
+        if ($case === 'duplicate') { return [42, 43]; }
+        return [42];
+    }
 }
 
 $wpdb = new TestWpdb();
@@ -38,6 +46,9 @@ function update_post_meta($id, $key, $value) {
     $test_complete = $value;
 }
 function get_userdata($id) { return (object) ['ID' => $id]; }
+function get_attached_file($id) { return __FILE__; }
+function wp_attachment_is_image($id) { return true; }
+function wp_get_attachment_url($id) { return 'https://example.test/image.jpg'; }
 function wp_slash($value) { return $value; }
 function is_wp_error($value) { return false; }
 function delete_post_thumbnail($id) {}

@@ -1,11 +1,10 @@
-from html.parser import HTMLParser
 import http.client
-from ipaddress import ip_address
 import socket
 import ssl
+from html.parser import HTMLParser
+from ipaddress import ip_address
 from time import monotonic
 from urllib.parse import quote, urlsplit
-
 
 MAX_HTML_BYTES = 512_000
 
@@ -29,7 +28,8 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
     addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
 
     for family, kind, protocol, _, address in addresses:
-        if not public_address(address[0]):
+        host_address = address[0]
+        if not isinstance(host_address, str) or not public_address(host_address):
             continue
         remaining = deadline - monotonic()
         if remaining <= 0:
@@ -56,12 +56,18 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
     if parts.query:
         path += "?" + quote(parts.query, safe="/%?:@!$&'()*+,;=-._~")
     try:
-        connection.request("GET", path, headers={"User-Agent": "LinkedInWordPressMirror/0.1",
-                                                "Accept": "text/html,application/xhtml+xml"})
+        connection.request(
+            "GET",
+            path,
+            headers={"User-Agent": "LinkedInWordPressMirror/0.1", "Accept": "text/html,application/xhtml+xml"},
+        )
         with connection.getresponse() as response:
             if 300 <= response.status < 400:
                 return response.getheader("Location"), ""
-            if response.status != 200 or response.headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
+            if response.status != 200 or response.headers.get_content_type() not in (
+                "text/html",
+                "application/xhtml+xml",
+            ):
                 return None, ""
             body = bytearray()
             while len(body) < MAX_HTML_BYTES and monotonic() < deadline:

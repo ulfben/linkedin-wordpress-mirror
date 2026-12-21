@@ -1,13 +1,12 @@
-from contextlib import contextmanager
 import json
-from pathlib import Path
 import sqlite3
 import time
+from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import quote
 
 from .media import valid_download_url
 from .model import IMAGE_URN, parse_post
-
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -46,7 +45,9 @@ class Queue:
 
     def _refresh(self, db, now: int):
         # A completed upload no longer needs a signed CDN download URL.
-        db.execute("UPDATE images SET url=NULL, expires=NULL WHERE expires <= ? OR attachment_id IS NOT NULL", (now + 30,))
+        db.execute(
+            "UPDATE images SET url=NULL, expires=NULL WHERE expires <= ? OR attachment_id IS NOT NULL", (now + 30,)
+        )
         db.execute("""
             UPDATE jobs SET state=CASE WHEN EXISTS (
                 SELECT 1 FROM images WHERE post_urn=jobs.urn AND attachment_id IS NULL AND url IS NULL
@@ -65,9 +66,7 @@ class Queue:
             raise ValueError("Expected a LinkedIn batch posts response with results")
         if requested is not None and set(requested) != set(response["results"]):
             raise ValueError("LinkedIn batch post results do not match the requested IDs; replay the acquisition")
-        if response.get("errors") or any(
-            str(status) != "200" for status in (response.get("statuses") or {}).values()
-        ):
+        if response.get("errors") or any(str(status) != "200" for status in (response.get("statuses") or {}).values()):
             raise ValueError("LinkedIn batch post lookup was incomplete; replay the acquisition")
 
         posts = []
@@ -86,12 +85,21 @@ class Queue:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             for post, raw in posts:
-                cursor = db.execute("INSERT OR IGNORE INTO jobs (urn,payload,published_ms,state) VALUES (?,?,?,?)",
-                                    (post.urn, json.dumps(raw, ensure_ascii=False), int(post.published_at.timestamp() * 1000), "pending"))
+                cursor = db.execute(
+                    "INSERT OR IGNORE INTO jobs (urn,payload,published_ms,state) VALUES (?,?,?,?)",
+                    (
+                        post.urn,
+                        json.dumps(raw, ensure_ascii=False),
+                        int(post.published_at.timestamp() * 1000),
+                        "pending",
+                    ),
+                )
                 if cursor.rowcount:
                     inserted += 1
-                    db.executemany("INSERT INTO images (post_urn,position,urn) VALUES (?,?,?)",
-                                   [(post.urn, i, image.urn) for i, image in enumerate(post.images, 1)])
+                    db.executemany(
+                        "INSERT INTO images (post_urn,position,urn) VALUES (?,?,?)",
+                        [(post.urn, i, image.urn) for i, image in enumerate(post.images, 1)],
+                    )
             self._refresh(db, now)
             missing = db.execute("""
                 SELECT DISTINCT images.urn FROM images JOIN jobs ON jobs.urn=images.post_urn
@@ -99,10 +107,11 @@ class Queue:
                 ORDER BY images.urn LIMIT 200
             """).fetchall()
         ids = [row["urn"] for row in missing]
-        batches = [{"ids_query": "List(" + ",".join(quote(urn, safe="") for urn in ids[i:i+20]) + ")"}
-                   for i in range(0, len(ids), 20)]
-        return {"accepted": inserted, "duplicates": len(posts) - inserted, "skipped": skipped,
-                "image_batches": batches}
+        batches = [
+            {"ids_query": "List(" + ",".join(quote(urn, safe="") for urn in ids[i : i + 20]) + ")"}
+            for i in range(0, len(ids), 20)
+        ]
+        return {"accepted": inserted, "duplicates": len(posts) - inserted, "skipped": skipped, "image_batches": batches}
 
     def supply_images(self, response: dict) -> dict:
         if not isinstance(response, dict) or not isinstance(response.get("results"), dict):
@@ -118,15 +127,24 @@ class Queue:
                 url = image.get("downloadUrl")
                 expires = image.get("downloadUrlExpiresAt")
                 expires = int(expires / 1000) if isinstance(expires, (int, float)) else now + 600
-                if image.get("status") != "AVAILABLE" or not valid_download_url(url) or expires <= now + 30:
+                if (
+                    image.get("status") != "AVAILABLE"
+                    or not isinstance(url, str)
+                    or not valid_download_url(url)
+                    or expires <= now + 30
+                ):
                     rejected += 1
                     continue
                 alt = image.get("altText")
-                cursor = db.execute("""
-                    UPDATE images SET url=?, expires=?, alt_text=? WHERE urn=? AND attachment_id IS NULL AND post_urn IN (
+                cursor = db.execute(
+                    """
+                    UPDATE images SET url=?, expires=?, alt_text=?
+                    WHERE urn=? AND attachment_id IS NULL AND post_urn IN (
                         SELECT urn FROM jobs WHERE state IN ('pending','ready')
                     )
-                """, (url, expires, alt if isinstance(alt, str) else None, urn))
+                """,
+                    (url, expires, alt if isinstance(alt, str) else None, urn),
+                )
                 supplied += cursor.rowcount
             self._refresh(db, now)
         return {"supplied_references": supplied, "unavailable_images": rejected + len(response.get("errors") or {})}
@@ -136,7 +154,9 @@ class Queue:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self._refresh(db, now)
-            job = db.execute("SELECT * FROM jobs WHERE state='ready' AND retry_at<=? ORDER BY published_ms,urn LIMIT 1", (now,)).fetchone()
+            job = db.execute(
+                "SELECT * FROM jobs WHERE state='ready' AND retry_at<=? ORDER BY published_ms,urn LIMIT 1", (now,)
+            ).fetchone()
             if job is None:
                 return None
             db.execute("UPDATE jobs SET state='processing' WHERE urn=?", (job["urn"],))
@@ -145,19 +165,29 @@ class Queue:
 
     def record_attachment(self, post_urn: str, position: int, attachment_id: int, url: str):
         with self.connect() as db:
-            db.execute("UPDATE images SET attachment_id=?, attachment_url=?, url=NULL, expires=NULL WHERE post_urn=? AND position=?",
-                       (attachment_id, url, post_urn, position))
+            db.execute(
+                "UPDATE images SET attachment_id=?, attachment_url=?, url=NULL, expires=NULL "
+                "WHERE post_urn=? AND position=?",
+                (attachment_id, url, post_urn, position),
+            )
 
     def finish(self, urn: str, wp_id: int):
         with self.connect() as db:
-            db.execute("UPDATE jobs SET state='imported', wp_id=?, payload=NULL, error=NULL, retry_at=0 WHERE urn=?", (wp_id, urn))
+            db.execute(
+                "UPDATE jobs SET state='imported', wp_id=?, payload=NULL, error=NULL, retry_at=0 WHERE urn=?",
+                (wp_id, urn),
+            )
             db.execute("DELETE FROM images WHERE post_urn=?", (urn,))
 
     def fail(self, urn: str, error: str, image_position: int | None = None):
         with self.connect() as db:
             if image_position is not None:
-                db.execute("UPDATE images SET url=NULL, expires=NULL WHERE post_urn=? AND position=?", (urn, image_position))
-            db.execute("UPDATE jobs SET state='pending', error=?, retry_at=? WHERE urn=?", (error, int(time.time()) + 60, urn))
+                db.execute(
+                    "UPDATE images SET url=NULL, expires=NULL WHERE post_urn=? AND position=?", (urn, image_position)
+                )
+            db.execute(
+                "UPDATE jobs SET state='pending', error=?, retry_at=? WHERE urn=?", (error, int(time.time()) + 60, urn)
+            )
             self._refresh(db, int(time.time()))
 
     def recover(self):

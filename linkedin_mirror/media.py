@@ -1,8 +1,8 @@
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, build_opener
-from urllib.error import HTTPError
 
 from .transform import NoRedirect, image_extension
 
@@ -11,9 +11,13 @@ def valid_download_url(url: str) -> bool:
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
-        return (parts.scheme == "https" and parts.port in (None, 443)
-                and not parts.username and not parts.password
-                and (host.endswith(".licdn.com") or host.endswith(".licdn-ei.com")))
+        return (
+            parts.scheme == "https"
+            and parts.port in (None, 443)
+            and not parts.username
+            and not parts.password
+            and (host.endswith(".licdn.com") or host.endswith(".licdn-ei.com"))
+        )
     except (ValueError, TypeError):
         return False
 

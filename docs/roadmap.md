@@ -9,37 +9,41 @@ item when its pull request is merged, and link the pull request.
 Make it possible to go from nothing to a first imported draft by following
 the documentation alone. The README keeps its opening.
 
-- [ ] Setting up Make and the LinkedIn connection: what access is needed,
+- [x] Setting up Make and the LinkedIn connection: what access is needed,
       finding the organisation URN, importing and configuring both
       blueprints, and a first one-post test run.
-- [ ] How the importer works through an existing back catalogue, and what to
+- [x] How the importer works through an existing back catalogue, and what to
       expect from scheduled runs.
-- [ ] A configuration reference: every environment variable, whether it is
+- [x] A configuration reference: every environment variable, whether it is
       required, its default and what it does.
-- [ ] Running it as a service: a service user, the state directory, systemd
+- [x] Running it as a service: a service user, the state directory, systemd
       units for the receiver and the worker timer, and the environment file.
-- [ ] Troubleshooting, updating and uninstalling.
-- [ ] A security note: the bridge token and how to rotate it, TLS and
+- [x] Troubleshooting, updating and uninstalling.
+- [x] A security note: the bridge token and how to rotate it, TLS and
       loopback, file permissions, and content from LinkedIn being untrusted.
+
+Done in [#1](https://github.com/ulfben/linkedin-wordpress-mirror/pull/1).
 
 ## 2. Quality checks
 
 Let CI catch problems before review. CI stays green at the end of every pull
 request.
 
-- [ ] Ruff for linting and formatting, mypy for types and bandit for security
+- [x] Ruff for linting and formatting, mypy for types and bandit for security
       checks, configured in `pyproject.toml`, with the existing code made to
       pass them.
-- [ ] CI on Python 3.11, 3.12 and 3.13, actions pinned to commits, and
+- [x] CI on Python 3.11, 3.12 and 3.13, actions pinned to commits, and
       Dependabot for the actions.
-- [ ] Package metadata (licence, links, classifiers), development
+- [x] Package metadata (licence, links, classifiers), development
       dependencies, and ignore rules for the tools' caches.
-- [ ] Tests for code that has none yet: image downloads, page titles, the
+- [x] Tests for code that has none yet: image downloads, page titles, the
       worker, the HTTP bridge, the queue status and the WordPress adapter's
       media import and duplicate detection.
-- [ ] Test modules that can also be run one at a time, not only through
+- [x] Test modules that can also be run one at a time, not only through
       discovery.
-- [ ] A contributing guide with the local checks.
+- [x] A contributing guide with the local checks.
+
+Done in [#3](https://github.com/ulfben/linkedin-wordpress-mirror/pull/3).
 
 ## 3. Reliability and safety fixes
 

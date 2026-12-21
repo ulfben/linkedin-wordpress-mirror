@@ -1,17 +1,16 @@
+import json
+import re
 from dataclasses import dataclass
 from html import escape, unescape
 from html.parser import HTMLParser
 from http.client import HTTPException
-import json
-import re
 from time import monotonic
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from urllib.error import HTTPError, URLError
 
-from .model import Post, ORGANIZATION_URN
+from .model import ORGANIZATION_URN, Post
 from .page_titles import PageHeadline, fetch_html
-
 
 RESERVED = r"[|{}@\[\]()<>#\\*_~]"
 LITTLE = re.compile(
@@ -34,11 +33,11 @@ class Mention:
 
 
 def little_tokens(value: str) -> list[str | Mention]:
-    tokens = []
-    text = []
+    tokens: list[str | Mention] = []
+    text: list[str] = []
     cursor = 0
     for match in LITTLE.finditer(value):
-        text.append(value[cursor:match.start()])
+        text.append(value[cursor : match.start()])
         escaped, fallback, urn, sign, tag = match.groups()
         if escaped is not None:
             text.append(escaped)
@@ -46,8 +45,7 @@ def little_tokens(value: str) -> list[str | Mention]:
             if text:
                 tokens.append("".join(text))
                 text.clear()
-            tokens.append(Mention(re.sub(rf"\\({RESERVED})", r"\1", fallback),
-                                  re.sub(rf"\\({RESERVED})", r"\1", urn)))
+            tokens.append(Mention(re.sub(rf"\\({RESERVED})", r"\1", fallback), re.sub(rf"\\({RESERVED})", r"\1", urn)))
         elif urn is not None:
             text.append(match.group())
         else:
@@ -65,9 +63,11 @@ def parse_little(value: str) -> str:
 def person_tag_list(tokens: list[str | Mention]) -> bool:
     """Only a standalone paragraph of recognized person mentions and whitespace."""
     mentions = [token for token in tokens if isinstance(token, Mention)]
-    return bool(mentions) and all(
-        re.fullmatch(r"urn:li:person:[A-Za-z0-9_-]+", mention.urn) for mention in mentions
-    ) and all(not token.strip() for token in tokens if isinstance(token, str))
+    return (
+        bool(mentions)
+        and all(re.fullmatch(r"urn:li:person:[A-Za-z0-9_-]+", mention.urn) for mention in mentions)
+        and all(not token.strip() for token in tokens if isinstance(token, str))
+    )
 
 
 def render_tokens(tokens: list[str | Mention], resolver) -> str:
@@ -166,7 +166,11 @@ def resolve_url(value: str, fetch=redirect_response, deadline: float | None = No
             page.feed(body)
             target = page.destination or page.refresh
             if not target:
-                match = re.search(r"(?:window\.)?location(?:\.href)?\s*=\s*['\"]([^'\"]+)['\"]|(?:window\.)?location\.(?:replace|assign)\s*\(\s*['\"]([^'\"]+)['\"]", body, re.I)
+                match = re.search(
+                    r"(?:window\.)?location(?:\.href)?\s*=\s*['\"]([^'\"]+)['\"]|(?:window\.)?location\.(?:replace|assign)\s*\(\s*['\"]([^'\"]+)['\"]",
+                    body,
+                    re.I,
+                )
                 target = next((part for part in match.groups() if part), None) if match else None
             if not target:
                 break
@@ -176,8 +180,9 @@ def resolve_url(value: str, fetch=redirect_response, deadline: float | None = No
     return value
 
 
-def resolve_link(value: str, fetch=redirect_response, page_fetch=fetch_html,
-                 deadline: float | None = None) -> tuple[str, str]:
+def resolve_link(
+    value: str, fetch=redirect_response, page_fetch=fetch_html, deadline: float | None = None
+) -> tuple[str, str]:
     deadline = deadline if deadline is not None else monotonic() + 15
     destination = resolve_url(value, fetch=fetch, deadline=deadline)
     if not re.match(r"^https?://lnkd\.in/", value, re.I) or destination == value:
@@ -209,7 +214,7 @@ def linkify(line: str, resolver=resolve_link) -> str:
     parts = []
     cursor = 0
     for match in URL_PATTERN.finditer(line):
-        if match.start() and (line[match.start()-1].isalnum() or line[match.start()-1] in "_@"):
+        if match.start() and (line[match.start() - 1].isalnum() or line[match.start() - 1] in "_@"):
             continue
         url = match.group()
         trailing = ""
@@ -218,7 +223,7 @@ def linkify(line: str, resolver=resolve_link) -> str:
             url = url[:-1]
         if not url:
             continue
-        parts.append(html_text(line[cursor:match.start()]))
+        parts.append(html_text(line[cursor : match.start()]))
         resolved = resolver(url)
         destination, label = (resolved, url) if isinstance(resolved, str) else resolved
         parts.append(f'<a href="{html_text(destination)}">{html_text(label)}</a>{html_text(trailing)}')
@@ -255,9 +260,11 @@ def youtube_embed_block(url: str) -> str:
     aspect = "wp-embed-aspect-16-9 wp-has-aspect-ratio"
     attrs = {"url": url, "type": "video", "providerNameSlug": "youtube", "responsive": True, "className": aspect}
     serialized = json.dumps(attrs, separators=(",", ":")).replace("&", r"\u0026")
-    return (f'<!-- wp:embed {serialized} -->\n'
-            f'<figure class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube {aspect}">'
-            f'<div class="wp-block-embed__wrapper">\n{html_text(url)}\n</div></figure>\n<!-- /wp:embed -->')
+    return (
+        f"<!-- wp:embed {serialized} -->\n"
+        f'<figure class="wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube {aspect}">'
+        f'<div class="wp-block-embed__wrapper">\n{html_text(url)}\n</div></figure>\n<!-- /wp:embed -->'
+    )
 
 
 def paragraph_block(html: str) -> str:
@@ -291,7 +298,7 @@ def embed_youtube_links(content: str) -> str:
                 # after the paragraph instead of interrupting the sentence.
                 inline.append(url)
                 continue
-            text = BOUNDARY_BREAKS.sub("", html[cursor:link.start()])
+            text = BOUNDARY_BREAKS.sub("", html[cursor : link.start()])
             if text:
                 blocks.append(paragraph_block(text))
             if url not in embedded:
@@ -323,9 +330,11 @@ def image_block(attachment: Attachment, alt: str) -> str:
     if attachment.id <= 0 or not re.match(r"https?://[^\s]+\Z", attachment.url, re.I):
         raise ValueError("Invalid WordPress media response")
     url = html_text(attachment.url)
-    return (f'<!-- wp:image {{"id":{attachment.id},"sizeSlug":"full","linkDestination":"media"}} -->\n'
-            f'<figure class="wp-block-image size-full"><a href="{url}"><img src="{url}" '
-            f'alt="{html_text(alt)}" class="wp-image-{attachment.id}"/></a></figure>\n<!-- /wp:image -->')
+    return (
+        f'<!-- wp:image {{"id":{attachment.id},"sizeSlug":"full","linkDestination":"media"}} -->\n'
+        f'<figure class="wp-block-image size-full"><a href="{url}"><img src="{url}" '
+        f'alt="{html_text(alt)}" class="wp-image-{attachment.id}"/></a></figure>\n<!-- /wp:image -->'
+    )
 
 
 def post_title(paragraphs: list[str]) -> str:
@@ -342,7 +351,9 @@ def post_title(paragraphs: list[str]) -> str:
     return title if len(title) <= 100 else title[:100].rsplit(" ", 1)[0].rstrip() + "…"
 
 
-def render_post(post: Post, attachments: list[Attachment], resolver=None, *, omit_trailing_people=True) -> tuple[str, str, int | None]:
+def render_post(
+    post: Post, attachments: list[Attachment], resolver=None, *, omit_trailing_people=True
+) -> tuple[str, str, int | None]:
     if [image.urn for image in post.images] != [attachment.urn for attachment in attachments]:
         raise ValueError("Imported images are incomplete or out of order")
     normalized = post.commentary.replace("\r\n", "\n").replace("\r", "\n")
@@ -358,8 +369,12 @@ def render_post(post: Post, attachments: list[Attachment], resolver=None, *, omi
     for paragraph in tokens:
         html = render_tokens(paragraph, resolver)
         blocks.append(embed_youtube_links(paragraph_block(html)))
-    blocks.extend(image_block(attachment, ref.alt) for ref, attachment in zip(post.images, attachments))
-    blocks.append(f'<!-- wp:paragraph -->\n<p><em><a href="https://www.linkedin.com/feed/update/{post.urn}/">Originally posted on LinkedIn</a></em></p>\n<!-- /wp:paragraph -->')
+    blocks.extend(image_block(attachment, ref.alt) for ref, attachment in zip(post.images, attachments, strict=True))
+    blocks.append(
+        '<!-- wp:paragraph -->\n<p><em><a href="'
+        f'https://www.linkedin.com/feed/update/{post.urn}/">Originally posted on LinkedIn</a></em></p>\n'
+        "<!-- /wp:paragraph -->"
+    )
     title = post_title(paragraphs)
     return title, "\n\n".join(blocks), attachments[0].id if attachments else None
 

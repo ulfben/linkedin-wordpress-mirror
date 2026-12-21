@@ -7,3 +7,10 @@ __pycache__/
 /dist/
 *.egg-info/
 /make/local/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+.DS_Store
