@@ -36,4 +36,4 @@ jobs:
       - run: bandit -q -c pyproject.toml -r linkedin_mirror
       - run: python make/build_blueprints.py && git diff --exit-code -- make
       - run: php -l linkedin_mirror/wordpress.php
-      - run: php -l linkedin_mirror/linkedin-mirror-dates.php && php tests/test_wordpress_dates.php
+      - run: php -l wordpress-plugin/linkedin-mirror-dates.php && php tests/test_wordpress_dates.php
