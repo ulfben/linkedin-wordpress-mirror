@@ -58,6 +58,11 @@ def html_text(value: str) -> str:
     return escape(value, quote=True).replace("&#x27;", "&#39;")
 
 
+def html_url(value: str) -> str:
+    """An attribute value: brackets encoded so a URL cannot become a shortcode."""
+    return html_text(value.replace("[", "%5B").replace("]", "%5D"))
+
+
 def html_inline(value: str) -> str:
     """Text for HTML content: square brackets must not become a shortcode."""
     return html_text(value).replace("[", "&#91;").replace("]", "&#93;")
