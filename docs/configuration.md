@@ -39,8 +39,11 @@ the change.
 
 The code creates the directory if it is missing, but it does not set the
 directory or database permissions. Create it with mode `700`, owned by the
-service user, and use `UMask=0077` in both systemd units so new files stay
-private. Do not share the directory between users or services.
+service user. Use `UMask=0077` in the receiver unit so new files stay
+private. The worker uses `UMask=0027`, because the media files it creates
+under `wp-content/uploads` must be readable by the web server; the state
+directory's `700` mode keeps its files private in either case. Do not share
+the directory between users or services.
 
 Back up `queue.sqlite3` if you want to keep the record of imported posts.
 Deleting the state directory makes the importer forget which posts and

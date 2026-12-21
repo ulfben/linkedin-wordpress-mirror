@@ -55,7 +55,9 @@ drafts. It cannot publish them.
 - `/etc/linkedin-mirror/environment`: mode `600`, readable by the service
   user and root.
 - `MIRROR_STATE_DIR`: mode `700`, owned by the service user.
-- Both systemd units set `UMask=0077`.
+- The receiver unit sets `UMask=0077`. The worker sets `UMask=0027` so media
+  files it creates are readable by the web server; the state directory's
+  `700` mode keeps the queue private.
 
 The state directory holds `queue.sqlite3`, which contains the LinkedIn source
 URN, post metadata, image download URLs, WordPress IDs and any stored error

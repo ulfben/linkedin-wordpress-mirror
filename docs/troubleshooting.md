@@ -95,8 +95,9 @@ sudo -u linkedin-mirror -H test -w \
 ```
 
 The state directory should be mode `700`, the environment file mode `600`,
-and both systemd units should set `UMask=0077`. If root created files in the
-state directory, change their owner to the service user. An
+the receiver unit should set `UMask=0077`, and the worker unit should set
+`UMask=0027` so the web server can read imported media. If root created files
+in the state directory, change their owner to the service user. An
 `unable to open database file` message in the receiver or worker log usually
 means the service user cannot write `queue.sqlite3` or its directory.
 

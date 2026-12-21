@@ -40,7 +40,9 @@ installation owned by `www-data`:
 ```sh
 sudo usermod -aG www-data linkedin-mirror
 sudo chgrp -R www-data /var/www/example/public_html/wp-content/uploads
-sudo chmod -R g+ws /var/www/example/public_html/wp-content/uploads
+sudo chmod -R g+rwX /var/www/example/public_html/wp-content/uploads
+sudo find /var/www/example/public_html/wp-content/uploads \
+  -type d -exec chmod g+s {} +
 sudo -u linkedin-mirror -H test -w \
   /var/www/example/public_html/wp-content/uploads
 ```
@@ -147,7 +149,7 @@ User=linkedin-mirror
 Group=linkedin-mirror
 WorkingDirectory=/opt/linkedin-mirror
 EnvironmentFile=/etc/linkedin-mirror/environment
-UMask=0077
+UMask=0027
 ExecStart=/opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror work
 ```
 
@@ -166,6 +168,10 @@ Unit=linkedin-mirror-worker.service
 [Install]
 WantedBy=timers.target
 ```
+
+The receiver unit sets `UMask=0077`. The worker sets `UMask=0027` so the
+files it creates under `wp-content/uploads` are readable by the web server;
+the state directory's `700` mode keeps the queue private.
 
 Enable and start the receiver and the timer:
 
