@@ -111,8 +111,9 @@ import.
 - [x] Posts LinkedIn rejects are recorded with their reason and how often
       they were seen; a post deleted on LinkedIn is dropped.
       [#29](https://github.com/ulfben/linkedin-wordpress-mirror/pull/29)
-- [ ] Square brackets in link addresses are percent-encoded, so a URL cannot
+- [x] Square brackets in link addresses are percent-encoded, so a URL cannot
       become a WordPress shortcode.
+      [#30](https://github.com/ulfben/linkedin-wordpress-mirror/pull/30)
 - [ ] Pull-request CI runs once, and Dependabot also updates the Python
       development dependencies.
 
