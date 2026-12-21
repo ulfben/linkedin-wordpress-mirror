@@ -11,7 +11,12 @@ curl --fail --silent --show-error \
 ```
 
 `/status` returns the job counts under `counts`: `pending`, `ready`,
-`processing`, `imported`, `failed` and `blocked`. It also lists each failed
+`processing`, `imported`, `failed` and `blocked`. Every job still waiting is
+under `pending`, one entry per job with its URN, current `state`, attempt
+count, last `error`, next `retry_at` (ISO 8601 in UTC, or `null`) and
+`waiting_images`, the image URNs whose signed URLs are still missing. A
+text-only job keeps the state `ready` while it waits for a retry time, so
+read `retry_at` to see why it has not been claimed. It also lists each failed
 or blocked job, with its URN, attempt count and error, under `failed` and
 `blocked`. Posts LinkedIn rejected are under `rejected`, each with its URN,
 the reason and how many times it was seen; a post LinkedIn reports as
@@ -74,6 +79,9 @@ job yet.
   have expired becomes `pending` again.
 - Check the timer: `systemctl status linkedin-mirror-worker.timer`. Run one
   worker pass with `sudo systemctl start linkedin-mirror-worker.service`.
+- `/status` shows each waiting job under `pending`: `waiting_images` lists
+  the images whose URLs are still missing, and `retry_at` says when the
+  worker may try the job again.
 - Check the worker log for `Import of <urn> failed: <operation>: <Exception>:
   <message>`. The same text is stored in `jobs.error`; signed URLs and bearer
   tokens are redacted.
