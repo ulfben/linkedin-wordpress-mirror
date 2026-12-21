@@ -21,7 +21,8 @@ Run this block from the root of the repository before pushing; it matches
 CI:
 
 ```sh
-python -m unittest discover -s tests -v
+python -m coverage run --branch -m unittest discover -s tests -v
+python -m coverage report --show-missing
 ruff check .
 ruff format --check .
 mypy linkedin_mirror
