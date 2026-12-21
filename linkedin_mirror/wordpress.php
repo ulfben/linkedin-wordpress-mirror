@@ -75,8 +75,9 @@ function lm_find_post($urn, $slug) {
         return ['id' => null, 'complete' => false];
     }
     $id = (int) $ids[0];
-    $owned = get_post_meta($id, '_linkedin_mirror_source', true) === $urn;
-    $complete = !$owned || get_post_meta($id, '_linkedin_mirror_complete', true) === '1' || get_post_status($id) !== 'draft';
+    // A draft without our completion marker may be a half-written current
+    // import or a legacy attribution-only draft. Both need finishing.
+    $complete = get_post_status($id) !== 'draft' || get_post_meta($id, '_linkedin_mirror_complete', true) === '1';
     return ['id' => $id, 'complete' => $complete];
 }
 

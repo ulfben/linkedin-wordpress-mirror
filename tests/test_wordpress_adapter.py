@@ -51,10 +51,13 @@ class WordPressAdapterTests(unittest.TestCase):
         self.assertEqual(self.call("existing", action="find_post"), {"id": 42, "complete": True})
 
     def test_find_post_by_slug(self):
-        self.assertEqual(self.call("slug", action="find_post"), {"id": 42, "complete": True})
+        self.assertEqual(self.call("slug", action="find_post"), {"id": 42, "complete": False})
 
     def test_find_post_by_attribution_content(self):
-        self.assertEqual(self.call("content", action="find_post"), {"id": 42, "complete": True})
+        self.assertEqual(self.call("content", action="find_post"), {"id": 42, "complete": False})
+
+    def test_find_post_treats_a_published_legacy_import_as_complete(self):
+        self.assertEqual(self.call("published_legacy", action="find_post"), {"id": 42, "complete": True})
 
     def test_find_image_missing(self):
         result = self.call(
