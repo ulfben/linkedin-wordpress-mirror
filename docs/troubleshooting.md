@@ -94,6 +94,15 @@ If the worker exits at once, check `worker.lock` in the state directory and
 whether another worker still holds it. Do not delete the lock file while a
 worker is running.
 
+## Link titles are missing
+
+Each shortened link gets five seconds to resolve, and all links in one post
+share a 30 second budget. When the budget runs out, the remaining links keep
+their shortened URLs, so the post still imports. The worker log records
+`Link resolution reached its 30 second budget; remaining links keep their
+shortened URLs`. A slow or unreachable destination causes this; the post's
+text and links are otherwise complete.
+
 ## WP-CLI is not found or fails
 
 The worker records a WordPress failure as `WordPressError` in the log and in

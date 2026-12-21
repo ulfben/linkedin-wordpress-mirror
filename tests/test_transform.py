@@ -203,6 +203,28 @@ class TransformTests(unittest.TestCase):
         )
         self.assertEqual(resolve_link(short, fetch=lambda *_: (None, "")), (short, short))
 
+    def test_link_resolution_has_a_per_link_limit_and_a_post_budget(self):
+        clock = [0.0]
+        deadlines = []
+
+        def fake_resolve(value, deadline=None):
+            deadlines.append(deadline)
+            clock[0] += 5
+            return value, value
+
+        commentary = " ".join(f"https://lnkd.in/x{index}" for index in range(8))
+        post = parse_post(raw_post(commentary=commentary), ORG)
+        with (
+            patch("linkedin_mirror.transform.monotonic", side_effect=lambda: clock[0]),
+            patch("linkedin_mirror.transform.resolve_link", side_effect=fake_resolve),
+            self.assertLogs("linkedin_mirror.transform", level="WARNING") as logs,
+        ):
+            _, html, _ = render_post(post, [])
+        self.assertEqual(deadlines, [5.0, 10.0, 15.0, 20.0, 25.0, 30.0])
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("30 second budget", logs.output[0])
+        self.assertIn("https://lnkd.in/x7", html)
+
     def test_page_fetch_refuses_non_public_addresses(self):
         for address in (
             "127.0.0.1",

@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from dataclasses import dataclass
 from html import escape, unescape
@@ -23,6 +24,11 @@ PLAIN_PARAGRAPH = re.compile(r"<!-- wp:paragraph -->\n<p>(.*?)</p>\n<!-- /wp:par
 EMBED_ATTRIBUTES = re.compile(r"<!-- wp:embed (\{.*?\}) -->", re.DOTALL)
 HTML_LINK = re.compile(r'<a href="([^"]+)">[^<]*</a>')
 LINE_END = re.compile(r"\s*(?:[.,!?;:]\s*)?(?=<br\s*/?>|$)")
+LINK_TIMEOUT = 5.0
+POST_LINK_BUDGET = 30.0
+LINK_BUDGET_MESSAGE = "Link resolution reached its 30 second budget; remaining links keep their shortened URLs"
+
+logger = logging.getLogger(__name__)
 BOUNDARY_BREAKS = re.compile(r"^(?:\s|<br\s*/?>)+|(?:\s|<br\s*/?>)+$", re.I)
 
 
@@ -215,6 +221,28 @@ def resolve_link(
     return destination, destination
 
 
+def link_resolver(deadline: float | None = None):
+    """Resolve shortened links with a per-link limit and one budget per post."""
+    deadline = monotonic() + POST_LINK_BUDGET if deadline is None else deadline
+    capped = False
+
+    def resolve(value: str) -> tuple[str, str]:
+        nonlocal capped
+        now = monotonic()
+        if now >= deadline:
+            if not capped:
+                logger.warning(LINK_BUDGET_MESSAGE)
+                capped = True
+            return value, value
+        result = resolve_link(value, deadline=min(deadline, now + LINK_TIMEOUT))
+        if not capped and monotonic() >= deadline:
+            logger.warning(LINK_BUDGET_MESSAGE)
+            capped = True
+        return result
+
+    return resolve
+
+
 def linkify(line: str, resolver=resolve_link) -> str:
     parts = []
     cursor = 0
@@ -368,8 +396,7 @@ def render_post(
         while tokens and person_tag_list(tokens[-1]):
             tokens.pop()
             paragraphs.pop()
-    deadline = monotonic() + 15
-    resolver = resolver or (lambda value: resolve_link(value, deadline=deadline))
+    resolver = resolver or link_resolver()
     blocks = []
     for paragraph in tokens:
         html = render_tokens(paragraph, resolver)
