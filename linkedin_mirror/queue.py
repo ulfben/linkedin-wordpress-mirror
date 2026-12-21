@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .media import valid_download_url
-from .model import IMAGE_URN, Post, parse_post
+from .model import IMAGE_URN, Post, parse_post, skip_reason
 
 SCHEMA_VERSION = 4
 MAX_ATTEMPTS = 5
@@ -25,7 +25,7 @@ IMAGE_URL_DEFAULT_LIFETIME = 600
 @dataclass(frozen=True)
 class ParsedBatch:
     posts: list[tuple[Post, dict]]
-    skipped: int
+    skipped: list[dict]
     rejected: list[dict]
     not_found: list[str]
 
@@ -63,7 +63,7 @@ def parse_batch(response: dict, organization: str) -> ParsedBatch:
         raise ValueError("Expected LinkedIn status and error maps")
 
     posts = []
-    skipped = 0
+    skipped = []
     rejected = []
     not_found = []
     rejected_ids = set()
@@ -93,7 +93,7 @@ def parse_batch(response: dict, organization: str) -> ParsedBatch:
             rejected_ids.add(urn)
             continue
         if post is None:
-            skipped += 1
+            skipped.append({"id": urn, "reason": skip_reason(raw, organization)})
         else:
             posts.append((post, raw))
     if requested is not None:
@@ -369,19 +369,8 @@ class Queue:
                         [(post.urn, i, image.urn) for i, image in enumerate(post.images, 1)],
                     )
                     db.execute("DELETE FROM seen_posts WHERE urn=?", (post.urn,))
-            for rejection in batch.rejected:
-                if rejection["id"] in not_found:
-                    continue
-                db.execute(
-                    """
-                    INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen)
-                    VALUES (?,?,?,?,?,1)
-                    ON CONFLICT(urn) DO UPDATE SET
-                        outcome=excluded.outcome, reason=excluded.reason,
-                        last_seen=excluded.last_seen, seen=seen+1
-                    """,
-                    (rejection["id"], "rejected", rejection["reason"], now, now),
-                )
+            self._record_seen(db, "rejected", (row for row in batch.rejected if row["id"] not in not_found), now)
+            self._record_seen(db, "skipped", batch.skipped, now)
             self._refresh(db, now)
             missing = db.execute("""
                 SELECT DISTINCT images.urn FROM images JOIN jobs ON jobs.urn=images.post_urn
@@ -396,11 +385,24 @@ class Queue:
         return {
             "accepted": inserted,
             "duplicates": len(batch.posts) - inserted,
-            "skipped": batch.skipped,
+            "skipped": len(batch.skipped),
             "rejected": batch.rejected,
             "not_found": batch.not_found,
             "image_batches": batches,
         }
+
+    @staticmethod
+    def _record_seen(db: sqlite3.Connection, outcome: str, entries, now: int) -> None:
+        db.executemany(
+            """
+            INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen)
+            VALUES (?,?,?,?,?,1)
+            ON CONFLICT(urn) DO UPDATE SET
+                outcome=excluded.outcome, reason=excluded.reason,
+                last_seen=excluded.last_seen, seen=seen+1
+            """,
+            [(entry["id"], outcome, entry["reason"], now, now) for entry in entries],
+        )
 
     def supply_images(self, response: dict) -> dict:
         now = int(time.time())
@@ -580,3 +582,37 @@ class Queue:
                 "blocked": blocked,
                 "rejected": rejected,
             }
+
+    def report(self) -> dict:
+        """Count every post the mirror has seen, by what became of it.
+
+        A post is seen once it is either accepted into `jobs` or recorded in
+        `seen_posts` (rejected by LinkedIn or skipped as ineligible). Posts
+        LinkedIn reported as missing are not seen: nothing says they exist.
+        """
+        with self.connect() as db:
+            total = db.execute(
+                "SELECT COUNT(*) FROM (SELECT urn FROM jobs UNION SELECT urn FROM seen_posts)"
+            ).fetchone()[0]
+            jobs = dict(db.execute("SELECT state, COUNT(*) FROM jobs GROUP BY state").fetchall())
+            outcomes = dict(db.execute("SELECT outcome, COUNT(*) FROM seen_posts GROUP BY outcome").fetchall())
+            reasons = [
+                dict(row)
+                for row in db.execute(
+                    """
+                    SELECT outcome, reason, COUNT(*) AS count FROM seen_posts
+                    GROUP BY outcome, reason ORDER BY outcome, count DESC, reason
+                    """
+                ).fetchall()
+            ]
+        return {
+            "total": total,
+            "imported": jobs.get("imported", 0),
+            "failed": jobs.get("failed", 0),
+            "blocked": jobs.get("blocked", 0),
+            "pending": jobs.get("pending", 0) + jobs.get("ready", 0),
+            "processing": jobs.get("processing", 0),
+            "rejected": outcomes.get("rejected", 0),
+            "skipped": outcomes.get("skipped", 0),
+            "reasons": reasons,
+        }

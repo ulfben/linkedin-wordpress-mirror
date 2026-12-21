@@ -29,6 +29,18 @@ def configured_queue() -> Queue:
     return Queue(Path(required("MIRROR_STATE_DIR")) / "queue.sqlite3", organization)
 
 
+def print_report(report: dict) -> None:
+    print(f"Seen posts: {report['total']}")
+    for name in ("imported", "failed", "blocked", "pending", "processing", "rejected", "skipped"):
+        print(f"  {name:<10} {report[name]}")
+    for outcome, title in (("rejected", "Rejected reasons"), ("skipped", "Skipped reasons")):
+        rows = [row for row in report["reasons"] if row["outcome"] == outcome]
+        if rows:
+            print(f"\n{title}:")
+            for row in rows:
+                print(f"  {row['count']:>3}  {row['reason']}")
+
+
 def build_app(queue: Queue, token: str):
     if len(token) < 32:
         raise ValueError("MIRROR_TOKEN must be a random secret of at least 32 characters")
@@ -114,9 +126,10 @@ def run_worker(queue):
 
 def main():
     parser = argparse.ArgumentParser(description="LinkedIn to WordPress mirror")
-    parser.add_argument("command", choices=("serve", "work", "status", "retry"))
+    parser.add_argument("command", choices=("serve", "work", "status", "retry", "report"))
     parser.add_argument("urn", nargs="?", help="LinkedIn post URN for retry")
     parser.add_argument("--all", action="store_true", dest="all_jobs", help="Retry every failed job")
+    parser.add_argument("--json", action="store_true", help="Print the report as JSON")
     parser.add_argument("--port", type=int, default=8765, help="Development server port")
     args = parser.parse_args()
     if args.command == "serve":
@@ -132,6 +145,12 @@ def main():
         except ValueError as exc:
             parser.error(str(exc))
         print(f"Retried {count} job(s)")
+    elif args.command == "report":
+        report = configured_queue().report()
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print_report(report)
     else:
         print(json.dumps(configured_queue().status(), indent=2))
 

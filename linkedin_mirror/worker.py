@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .media import download_image
-from .model import ImageRef, parse_post
+from .model import ImageRef, parse_post, skip_reason
 from .render import Attachment, render_post
 
 
@@ -44,16 +44,6 @@ def describe_error(operation: str, exc: Exception) -> str:
     message = clean_message(exc)
     detail = f"{type(exc).__name__}: {message}" if message else type(exc).__name__
     return f"{operation}: {detail}"
-
-
-def skip_reason(raw: object, organization: str) -> str:
-    if not isinstance(raw, dict):
-        return "stored LinkedIn post payload is empty"
-    if raw.get("author") != organization:
-        return "post author is no longer the configured organization"
-    if raw.get("reshareContext") is not None:
-        return "post became a reshare"
-    return "post is no longer public and published"
 
 
 def stored_post(job: dict, organization: str):
