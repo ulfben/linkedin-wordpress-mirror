@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from linkedin_mirror import queue as queue_module
 from linkedin_mirror.__main__ import build_app, main
 from linkedin_mirror.media import valid_download_url
 from linkedin_mirror.queue import Queue
@@ -18,6 +19,24 @@ from linkedin_mirror.worker import process_one
 from tests.test_transform import IMAGE, ORG, URN, raw_post
 
 BAD = "urn:li:share:1000000000000000002"
+
+VERSION_3_SCHEMA = """
+CREATE TABLE jobs (
+    urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed','blocked')),
+    wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE images (
+    post_urn TEXT NOT NULL REFERENCES jobs(urn) ON DELETE CASCADE,
+    position INTEGER NOT NULL, urn TEXT NOT NULL, url TEXT, expires INTEGER,
+    attachment_id INTEGER, attachment_url TEXT, alt_text TEXT,
+    unavailable_attempts INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (post_urn, position)
+);
+CREATE INDEX images_urn ON images(urn);
+PRAGMA user_version=3;
+"""
 
 
 def batch(*posts):
@@ -433,26 +452,9 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(queue.status()["counts"], {"ready": 1})
 
     def test_opens_a_version_3_queue_and_adds_seen_posts(self):
-        version_3 = """
-        CREATE TABLE jobs (
-            urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
-            state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed','blocked')),
-            wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
-            attempts INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE images (
-            post_urn TEXT NOT NULL REFERENCES jobs(urn) ON DELETE CASCADE,
-            position INTEGER NOT NULL, urn TEXT NOT NULL, url TEXT, expires INTEGER,
-            attachment_id INTEGER, attachment_url TEXT, alt_text TEXT,
-            unavailable_attempts INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY (post_urn, position)
-        );
-        CREATE INDEX images_urn ON images(urn);
-        PRAGMA user_version=3;
-        """
         path = self.root / "version3.sqlite3"
         db = sqlite3.connect(path)
-        db.executescript(version_3)
+        db.executescript(VERSION_3_SCHEMA)
         db.execute(
             "INSERT INTO jobs (urn,payload,published_ms,state,error,retry_at,attempts) VALUES (?,?,?,?,?,?,?)",
             (URN, json.dumps(raw_post(images=(IMAGE,))), 1669550430000, "failed", "import: RuntimeError", 0, 4),
@@ -589,6 +591,65 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(queue.status()["failed"][0]["attempts"], 4)
         self.assertEqual(queue.retry(URN), 1)
         self.assertEqual(queue.status()["counts"], {"ready": 1})
+
+    def test_a_version_4_queue_opens_without_schema_changes(self):
+        path = self.root / "version4.sqlite3"
+        queue = Queue(path, ORG)
+        queue.prepare(batch(raw_post(images=(IMAGE,))))
+        queue.prepare({"results": {}, "errors": {BAD: {"status": 503}}})
+        with queue.connect() as db:
+            before = [tuple(row) for row in db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")]
+
+        reopened = Queue(path, ORG)
+
+        with reopened.connect() as db:
+            after = [tuple(row) for row in db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")]
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(before, after)
+            self.assertEqual(
+                [tuple(row) for row in db.execute("SELECT urn, state FROM jobs")],
+                [(URN, "pending")],
+            )
+            self.assertEqual([tuple(row) for row in db.execute("SELECT urn, position FROM images")], [(IMAGE, 1)])
+            self.assertEqual(
+                [tuple(row) for row in db.execute("SELECT urn, outcome FROM seen_posts")],
+                [(BAD, "rejected")],
+            )
+
+    def test_a_failing_migration_leaves_the_previous_version_and_rows(self):
+        path = self.root / "version3-failing.sqlite3"
+        db = sqlite3.connect(path)
+        db.executescript(VERSION_3_SCHEMA)
+        db.execute(
+            "INSERT INTO jobs (urn,payload,published_ms,state,error,retry_at,attempts) VALUES (?,?,?,?,?,?,?)",
+            (URN, json.dumps(raw_post(images=(IMAGE,))), 1669550430000, "failed", "import: RuntimeError", 0, 4),
+        )
+        db.execute(
+            "INSERT INTO images (post_urn,position,urn,url) VALUES (?,?,?,?)",
+            (URN, 1, IMAGE, "https://media.licdn.com/example.jpg"),
+        )
+        db.commit()
+        db.close()
+
+        migrations = list(queue_module.MIGRATIONS)
+        migrations[-1] = (4, lambda _db: (_ for _ in ()).throw(RuntimeError("migration failed")))
+        with (
+            patch.object(queue_module, "MIGRATIONS", migrations),
+            self.assertRaisesRegex(RuntimeError, "migration failed"),
+        ):
+            Queue(path, ORG)
+
+        db = sqlite3.connect(path)
+        try:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM images").fetchone()[0], 1)
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='seen_posts'").fetchone()[0],
+                0,
+            )
+        finally:
+            db.close()
 
     def test_authenticated_bridge(self):
         token = "x" * 32
