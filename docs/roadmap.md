@@ -111,8 +111,9 @@ import.
 - [x] Square brackets in link addresses are percent-encoded, so a URL cannot
       become a WordPress shortcode.
       [#30](https://github.com/ulfben/linkedin-wordpress-mirror/pull/30)
-- [ ] Pull-request CI runs once, and Dependabot also updates the Python
+- [x] Pull-request CI runs once, and Dependabot also updates the Python
       development dependencies.
+      [#31](https://github.com/ulfben/linkedin-wordpress-mirror/pull/31)
 
 ## 6. Tests against a real WordPress
 
