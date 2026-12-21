@@ -29,19 +29,21 @@ Done in [#1](https://github.com/ulfben/linkedin-wordpress-mirror/pull/1).
 Let CI catch problems before review. CI stays green at the end of every pull
 request.
 
-- [ ] Ruff for linting and formatting, mypy for types and bandit for security
+- [x] Ruff for linting and formatting, mypy for types and bandit for security
       checks, configured in `pyproject.toml`, with the existing code made to
       pass them.
-- [ ] CI on Python 3.11, 3.12 and 3.13, actions pinned to commits, and
+- [x] CI on Python 3.11, 3.12 and 3.13, actions pinned to commits, and
       Dependabot for the actions.
-- [ ] Package metadata (licence, links, classifiers), development
+- [x] Package metadata (licence, links, classifiers), development
       dependencies, and ignore rules for the tools' caches.
-- [ ] Tests for code that has none yet: image downloads, page titles, the
+- [x] Tests for code that has none yet: image downloads, page titles, the
       worker, the HTTP bridge, the queue status and the WordPress adapter's
       media import and duplicate detection.
-- [ ] Test modules that can also be run one at a time, not only through
+- [x] Test modules that can also be run one at a time, not only through
       discovery.
-- [ ] A contributing guide with the local checks.
+- [x] A contributing guide with the local checks.
+
+Done in [#3](https://github.com/ulfben/linkedin-wordpress-mirror/pull/3).
 
 ## 3. Reliability and safety fixes
 
