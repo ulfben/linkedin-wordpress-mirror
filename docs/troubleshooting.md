@@ -1,0 +1,130 @@
+# Troubleshooting
+
+Start with the service logs and the queue counts:
+
+```sh
+sudo journalctl -u linkedin-mirror-receiver.service
+sudo journalctl -u linkedin-mirror-worker.service
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $MIRROR_TOKEN" \
+  https://example.org/linkedin-mirror/status
+```
+
+`/status` returns counts by job state: `pending`, `ready`, `processing` and
+`imported`. `python -m linkedin_mirror status` prints the same counts locally
+when the environment variables are set.
+
+## The bridge returns 401 Unauthorized
+
+The receiver rejected the `Authorization` header. Check that each Make HTTP
+module sends exactly `Bearer <token>`, with the same token as
+`MIRROR_TOKEN` in `/etc/linkedin-mirror/environment`.
+
+After changing the token, restart the receiver and update both HTTP modules
+in both Make scenarios. The old token gets `401 Unauthorized` immediately.
+If the reverse proxy does not forward the header, add
+`proxy_set_header Authorization $http_authorization;` to its location block.
+
+A token shorter than 32 characters stops the receiver at startup with
+`MIRROR_TOKEN must be a random secret of at least 32 characters`; check the
+receiver log.
+
+## The bridge returns 400 and says "replay the acquisition"
+
+`/prepare` compares the post IDs Make requested with the IDs LinkedIn
+returned. It returns one of these when the result is partial or does not
+match:
+
+- `LinkedIn batch post results do not match the requested IDs; replay the
+  acquisition`
+- `LinkedIn batch post lookup was incomplete; replay the acquisition`
+
+Run the acquisition scenario again. If it keeps failing, check that the posts
+are still public and that the `Get full posts` module sends the requested
+IDs and the LinkedIn response to `/prepare`. Other 400 messages mean the HTTP
+body mapping is wrong: `Missing requested LinkedIn post IDs` means the
+`requested_ids` wrapper is absent, and `Expected a LinkedIn batch posts
+response with results` means the module sent something other than a batch
+response. `/images` has a matching
+`Expected a LinkedIn batch images response with results` message.
+
+## A job stays pending or ready
+
+A `pending` job is waiting for an image URL, or for the worker to retry it.
+`ready` means all image URLs are present and the worker has not claimed the
+job yet.
+
+- Run the recovery scenario to refresh expired image URLs; a job whose URLs
+  have expired becomes `pending` again.
+- Check the timer: `systemctl status linkedin-mirror-worker.timer`. Run one
+  worker pass with `sudo systemctl start linkedin-mirror-worker.service`.
+- Check the worker log for `Import of <urn> failed: <ExceptionClass>`. The
+  `jobs.error` field contains the exception class only.
+- A failed job returns to `pending` and is retried after 60 seconds. A job
+  left in `processing` after a crashed worker returns to `pending` on the
+  next worker start.
+
+If the worker exits at once, check `worker.lock` in the state directory and
+whether another worker still holds it. Do not delete the lock file while a
+worker is running.
+
+## WP-CLI is not found or fails
+
+The worker records a WordPress failure as `WordPressError` in the log and in
+`jobs.error`. The current adapter does not store WP-CLI's own output, so run
+the same operation by hand as the service user:
+
+```sh
+sudo -u linkedin-mirror -H /usr/local/bin/wp \
+  --path=/var/www/example/public_html core is-installed
+```
+
+Check `WP_CLI`, `WORDPRESS_PATH` and `WORDPRESS_AUTHOR_ID` in the environment
+file. The author ID must be an existing WordPress user. If a variable is
+missing, the receiver or worker stops with `Set <NAME>` in its log.
+
+## Permission errors
+
+The service user must own the state directory and the environment file, and
+must be able to write the WordPress media directory:
+
+```sh
+ls -ld /var/lib/linkedin-mirror /etc/linkedin-mirror
+ls -l /var/lib/linkedin-mirror/queue.sqlite3
+sudo -u linkedin-mirror -H test -w \
+  /var/www/example/public_html/wp-content/uploads
+```
+
+The state directory should be mode `700`, the environment file mode `600`,
+the receiver unit should set `UMask=0077`, and the worker unit should set
+`UMask=0027` so the web server can read imported media. If root created files
+in the state directory, change their owner to the service user. An
+`unable to open database file` message in the receiver or worker log usually
+means the service user cannot write `queue.sqlite3` or its directory.
+
+## An image never arrives
+
+A post stays `pending` while an image row has no `url` and no
+`attachment_id`. Run the recovery scenario and check the acquisition's
+`Supply image download URLs` response for `unavailable_images`.
+
+The receiver accepts only image URLs that are HTTPS, on port 443, on a
+`*.licdn.com` or `*.licdn-ei.com` host, and not already expired. LinkedIn
+must return the image with `status: AVAILABLE` and a `downloadUrl`. Images
+larger than 25 MiB are rejected. If LinkedIn reports the image as
+unavailable, the job keeps retrying; there is no separate failed state yet.
+Run the recovery scenario again after the image becomes available.
+
+## A duplicate post or attachment appears
+
+The importer looks up an existing post by its LinkedIn URN, its slug and the
+attribution at the end of its text. If several posts match, WordPress
+reports `Multiple WordPress posts match this LinkedIn source`. The worker
+records only `WordPressError`, so run the lookup by hand to see that message.
+The job stays pending.
+
+Inspect the drafts and their `_linkedin_mirror_source` metadata, keep one
+copy, and remove or merge the others deliberately. Media titles are derived
+from the post URN, image URN and position, so a retry normally finds its own
+attachment. A crash inside WordPress can still leave an unreferenced file in
+the Media Library; remove that file after checking that no draft uses it.
