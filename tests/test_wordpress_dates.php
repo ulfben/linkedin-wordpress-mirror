@@ -31,7 +31,7 @@ function expect_same($expected, $actual, $message) {
     }
 }
 
-require __DIR__ . '/../linkedin_mirror/linkedin-mirror-dates.php';
+require __DIR__ . '/../wordpress-plugin/linkedin-mirror-dates.php';
 expect_same(['wp_insert_post_data', 'linkedin_mirror_preserve_draft_date', 2], $registered_filter, 'The date filter must be registered.');
 
 $test_post = (object) [

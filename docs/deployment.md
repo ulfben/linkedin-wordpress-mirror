@@ -240,10 +240,10 @@ Check `/status` after the restart, then let the timer run the worker again.
 
 ### Preserve dates when publishing drafts
 
-WordPress bulk publishing resets the publication dates of drafts. The recommended [LinkedIn Mirror Dates plugin](../linkedin_mirror/linkedin-mirror-dates.php) preserves the saved historical date when a completed imported draft is first published, including through bulk edit. Install the PHP file in the site's plugins directory and activate it:
+WordPress bulk publishing resets the publication dates of drafts. The recommended [LinkedIn Mirror Dates plugin](../wordpress-plugin/linkedin-mirror-dates.php) preserves the saved historical date when a completed imported draft is first published, including through bulk edit. Install the PHP file in the site's plugins directory and activate it:
 
 ```sh
-cp linkedin_mirror/linkedin-mirror-dates.php /var/www/example/public_html/wp-content/plugins/
+cp wordpress-plugin/linkedin-mirror-dates.php /var/www/example/public_html/wp-content/plugins/
 wp --path=/var/www/example/public_html plugin activate linkedin-mirror-dates
 ```
 
