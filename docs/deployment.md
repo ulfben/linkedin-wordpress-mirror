@@ -345,10 +345,15 @@ ones. It works with no new posts.
    2). Keep both Make scenarios unscheduled.
 2. Run the acquisition scenario once with the watch limit set to `1`.
 3. Open the output of `Queue posts and find missing images`. The response
-   contains `accepted`, `duplicates`, `skipped` and `image_batches`. For the
-   first post, `accepted` should be `1` and `duplicates` should be `0`. A
-   text-only post gives an empty `image_batches`; a post with images gives one
-   or more batches.
+   contains `accepted`, `duplicates`, `skipped`, `rejected`, `not_found` and
+   `image_batches`. For the first post, `accepted` should be `1` and
+   `duplicates` should be `0`. A text-only post gives an empty
+   `image_batches`; a post with images gives one or more batches. Make logs
+   the whole response, but both shipped blueprints read only `image_batches`,
+   so the other fields need no mapping. A post LinkedIn cannot return or
+   whose metadata cannot be read appears in `rejected` with its URN and a
+   short reason, and a `404` also appears in `not_found`; the other posts in
+   the batch still queue.
 4. Check the queue:
 
    ```sh

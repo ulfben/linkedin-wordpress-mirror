@@ -29,24 +29,24 @@ A token shorter than 32 characters stops the receiver at startup with
 `MIRROR_TOKEN must be a random secret of at least 32 characters`; check the
 receiver log.
 
-## The bridge returns 400 and says "replay the acquisition"
+## The bridge returns 400
 
-`/prepare` compares the post IDs Make requested with the IDs LinkedIn
-returned. It returns one of these when the result is partial or does not
-match:
-
-- `LinkedIn batch post results do not match the requested IDs; replay the
-  acquisition`
-- `LinkedIn batch post lookup was incomplete; replay the acquisition`
-
-Run the acquisition scenario again. If it keeps failing, check that the posts
-are still public and that the `Get full posts` module sends the requested
-IDs and the LinkedIn response to `/prepare`. Other 400 messages mean the HTTP
-body mapping is wrong: `Missing requested LinkedIn post IDs` means the
-`requested_ids` wrapper is absent, and `Expected a LinkedIn batch posts
-response with results` means the module sent something other than a batch
-response. `/images` has a matching
+A `400 Bad Request` means the request envelope itself could not be read:
+`Missing requested LinkedIn post IDs` when the `requested_ids` wrapper is
+absent, `Expected a LinkedIn batch posts response with results` when the
+module sent something other than a batch response, or `Expected LinkedIn
+status and error maps` when `statuses` or `errors` is not an object. Check
+that `Get full posts` sends the requested IDs and the LinkedIn response to
+`/prepare` unchanged. `/images` has a matching
 `Expected a LinkedIn batch images response with results` message.
+
+Problems with individual posts do not fail the request. `/prepare` returns
+`200` and queues every valid post; a post LinkedIn cannot return, returns
+under a different key, or whose metadata cannot be parsed appears in
+`rejected` as `{"id": "<urn>", "reason": "<short reason>"}`. A post LinkedIn
+reports as `404` also appears in `not_found`. The next run asks for it again.
+The response still contains `accepted`, `duplicates`, `skipped` and
+`image_batches`, so existing Make mappings keep working.
 
 ## A job stays pending or ready
 

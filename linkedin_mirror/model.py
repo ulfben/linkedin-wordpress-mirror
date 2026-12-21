@@ -46,12 +46,23 @@ def parse_post(raw: dict, organization: str) -> Post | None:
     content = raw.get("content") or {}
     if not isinstance(content, dict):
         raise ValueError("Invalid LinkedIn content metadata")
-    multi = content.get("multiImage") or {}
-    if not isinstance(multi, dict):
-        raise ValueError("Invalid LinkedIn multi-image metadata")
-    media = multi.get("images") if "multiImage" in content else [content.get("media")]
-    if not isinstance(media, list):
-        raise ValueError("LinkedIn image list must be an array")
+    media: list[object]
+    if "multiImage" in content:
+        multi = content.get("multiImage")
+        if multi is None:
+            media = []
+        elif not isinstance(multi, dict):
+            raise ValueError("Invalid LinkedIn multi-image metadata")
+        else:
+            raw_media = multi.get("images")
+            if raw_media is None:
+                media = []
+            elif not isinstance(raw_media, list):
+                raise ValueError("LinkedIn image list must be an array")
+            else:
+                media = raw_media
+    else:
+        media = [content.get("media")]
     images = []
     for item in media:
         if item is None:

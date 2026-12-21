@@ -21,7 +21,7 @@ URN = "urn:li:share:1000000000000000000"
 IMAGE = "urn:li:image:ExampleA"
 
 
-def raw_post(urn=URN, commentary="A post", images=()):
+def raw_post(urn=URN, commentary="A post", images=(), **extra):
     raw = {
         "id": urn,
         "author": ORG,
@@ -34,6 +34,7 @@ def raw_post(urn=URN, commentary="A post", images=()):
         raw["content"] = {"media": {"id": images[0], "altText": "First image"}}
     elif images:
         raw["content"] = {"multiImage": {"images": [{"id": urn} for urn in images]}}
+    raw.update(extra)
     return raw
 
 
@@ -45,6 +46,17 @@ class TransformTests(unittest.TestCase):
         self.assertEqual(parse_post(raw_post(images=("urn:li:video:3",)), ORG).images, ())
         self.assertIsNone(parse_post({**raw_post(), "reshareContext": {"parent": "urn:li:share:5"}}, ORG))
         self.assertEqual(parse_post(raw_post(), ORG).published_at, datetime.fromtimestamp(1669550430, UTC))
+
+    def test_null_optional_media_fields_mean_no_images(self):
+        for content in (
+            {"multiImage": None},
+            {"multiImage": {"images": None}},
+            {"multiImage": {"images": []}},
+            {"media": None},
+        ):
+            with self.subTest(content=content):
+                post = parse_post({**raw_post(), "content": content}, ORG)
+                self.assertEqual(post.images, ())
 
     def test_little_and_blank_lines(self):
         self.assertEqual(
