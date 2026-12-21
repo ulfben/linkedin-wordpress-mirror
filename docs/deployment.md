@@ -396,7 +396,8 @@ ones. It works with no new posts.
    The response counts jobs by state. A post with images stays `pending`
    until `/images` has supplied URLs, then becomes `ready`. The worker changes
    it to `imported` after creating the draft.
-   `python -m linkedin_mirror status` prints the same counts locally.
+   `python -m linkedin_mirror status` prints the same counts locally when the
+   environment variables are set.
 5. Open the draft in WordPress. Check its title, publication date, text,
    links, image order and featured image against the original post.
 

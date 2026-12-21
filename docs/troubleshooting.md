@@ -11,7 +11,8 @@ curl --fail --silent --show-error \
 ```
 
 `/status` returns counts by job state: `pending`, `ready`, `processing` and
-`imported`. `python -m linkedin_mirror status` prints the same counts locally.
+`imported`. `python -m linkedin_mirror status` prints the same counts locally
+when the environment variables are set.
 
 ## The bridge returns 401 Unauthorized
 
