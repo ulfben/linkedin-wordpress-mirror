@@ -75,8 +75,17 @@ class TransformTests(unittest.TestCase):
         self.assertIn("Alice", html)
         self.assertIn("&#91;Alice&#93;", html)
         self.assertIn("A &#91;page&#93;", html)
-        self.assertIn('href="https://example.test/[x]"', html)
+        self.assertIn('href="https://example.test/%5Bx%5D"', html)
         self.assertNotIn("Try [gallery]", html)
+
+    def test_square_brackets_in_link_urls_are_percent_encoded(self):
+        post = parse_post(
+            raw_post(commentary="See https://example.test/[gallery] and https://example.test/a?x=1&y=2[b]"), ORG
+        )
+        _, html, _ = render_post(post, [], resolver=lambda url: (url, url))
+        self.assertIn('href="https://example.test/%5Bgallery%5D"', html)
+        self.assertNotIn('href="https://example.test/[gallery]"', html)
+        self.assertIn('href="https://example.test/a?x=1&amp;y=2%5Bb%5D"', html)
 
     def test_organization_links_and_person_tag_omission(self):
         commentary = (

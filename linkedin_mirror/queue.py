@@ -1,4 +1,5 @@
 import json
+import math
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -9,10 +10,15 @@ from urllib.parse import quote
 from .media import valid_download_url
 from .model import IMAGE_URN, Post, parse_post
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_ATTEMPTS = 5
 RETRY_BASE = 60
 RETRY_CAP = 3600
+IMAGE_URL_MIN_LIFETIME = 30
+# LinkedIn's signed CDN URLs can stay valid for weeks; only reject absurd values.
+IMAGE_URL_MAX_LIFETIME = 365 * 24 * 60 * 60
+# Used when LinkedIn gives no expiry.
+IMAGE_URL_DEFAULT_LIFETIME = 600
 
 
 @dataclass(frozen=True)
@@ -138,11 +144,11 @@ def parse_images(response: dict, now: int) -> ParsedImages:
             unavailable.append((urn, status))
             continue
         url = image.get("downloadUrl")
-        expires = image.get("downloadUrlExpiresAt")
-        expires = int(expires / 1000) if isinstance(expires, (int, float)) else now + 600
-        if not isinstance(url, str) or not valid_download_url(url) or expires <= now + 30:
+        expires = image_expiry(image.get("downloadUrlExpiresAt"), now)
+        if not isinstance(url, str) or not valid_download_url(url) or expires is None:
             unavailable_count += 1
             rejected.append({"id": urn, "reason": "Image download URL is invalid or expired"})
+            unavailable.append((urn, None))
             continue
         alt = image.get("altText")
         updates.append(ImageSupply(urn, url, expires, alt if isinstance(alt, str) else None))
@@ -156,7 +162,25 @@ def parse_images(response: dict, now: int) -> ParsedImages:
         status = error.get("status") if isinstance(error, dict) else None
         reason = f"LinkedIn reported status {status}" if status is not None else "LinkedIn image lookup failed"
         rejected.append({"id": str(urn), "reason": reason})
+        if isinstance(urn, str) and IMAGE_URN.fullmatch(urn):
+            # An image answered only in the error map is as unavailable as a
+            # non-AVAILABLE result, so it must count towards the same block.
+            unavailable.append((urn, status))
     return ParsedImages(updates, unavailable, rejected, unavailable_count, len(errors))
+
+
+def image_expiry(value: object, now: int) -> int | None:
+    """Convert LinkedIn's millisecond expiry to seconds, or reject it."""
+    if value is None:
+        return now + IMAGE_URL_DEFAULT_LIFETIME
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    expires = int(value) // 1000
+    if not now + IMAGE_URL_MIN_LIFETIME < expires <= now + IMAGE_URL_MAX_LIFETIME:
+        return None
+    return expires
 
 
 SCHEMA = """
@@ -174,6 +198,14 @@ CREATE TABLE IF NOT EXISTS images (
     PRIMARY KEY (post_urn, position)
 );
 CREATE INDEX IF NOT EXISTS images_urn ON images(urn);
+CREATE TABLE IF NOT EXISTS seen_posts (
+    urn TEXT PRIMARY KEY,
+    outcome TEXT NOT NULL CHECK (outcome IN ('rejected','skipped')),
+    reason TEXT NOT NULL,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    seen INTEGER NOT NULL DEFAULT 1
+);
 """
 
 JOBS_V3 = """
@@ -251,6 +283,7 @@ class Queue:
     def prepare(self, response: dict) -> dict:
         batch = parse_batch(response, self.organization)
         now = int(time.time())
+        not_found = set(batch.not_found)
         inserted = 0
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -270,6 +303,20 @@ class Queue:
                         "INSERT INTO images (post_urn,position,urn) VALUES (?,?,?)",
                         [(post.urn, i, image.urn) for i, image in enumerate(post.images, 1)],
                     )
+                    db.execute("DELETE FROM seen_posts WHERE urn=?", (post.urn,))
+            for rejection in batch.rejected:
+                if rejection["id"] in not_found:
+                    continue
+                db.execute(
+                    """
+                    INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen)
+                    VALUES (?,?,?,?,?,1)
+                    ON CONFLICT(urn) DO UPDATE SET
+                        outcome=excluded.outcome, reason=excluded.reason,
+                        last_seen=excluded.last_seen, seen=seen+1
+                    """,
+                    (rejection["id"], "rejected", rejection["reason"], now, now),
+                )
             self._refresh(db, now)
             missing = db.execute("""
                 SELECT DISTINCT images.urn FROM images JOIN jobs ON jobs.urn=images.post_urn
@@ -434,4 +481,10 @@ class Queue:
                     "SELECT urn, attempts, error FROM jobs WHERE state='blocked' ORDER BY urn"
                 ).fetchall()
             ]
-            return {"counts": counts, "failed": failed, "blocked": blocked}
+            rejected = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT urn, reason, seen FROM seen_posts WHERE outcome='rejected' ORDER BY urn"
+                ).fetchall()
+            ]
+            return {"counts": counts, "failed": failed, "blocked": blocked, "rejected": rejected}

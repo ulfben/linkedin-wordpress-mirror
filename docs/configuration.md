@@ -49,8 +49,9 @@ the directory between users or services.
 
 The `status` command and the authenticated `/status` endpoint return the job
 counts under `counts` and list every failed or blocked job with its URN,
-attempt count and error under `failed` and `blocked`. To put one back in the
-queue:
+attempt count and error under `failed` and `blocked`. Posts LinkedIn rejected
+are under `rejected`, with their URN, the reason and how many times they were
+seen. To put one back in the queue:
 
 ```sh
 linkedin-wordpress-mirror retry urn:li:share:1234567890

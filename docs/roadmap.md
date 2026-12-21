@@ -102,16 +102,21 @@ Simplify the code without changing what it does; the tests from steps 2 and
 Make the importer survive bad input and keep a record of what it could not
 import.
 
-- [ ] An unexpected failure in one job, including an invalid image expiry,
+- [x] An unexpected failure in one job, including an invalid image expiry,
       is recorded, and the worker moves on to the next job.
-- [ ] An image LinkedIn reports in its error map is retried three times and
+      [#27](https://github.com/ulfben/linkedin-wordpress-mirror/pull/27)
+- [x] An image LinkedIn reports in its error map is retried three times and
       then blocks its post, like an unavailable image.
-- [ ] Posts LinkedIn rejects are recorded with their reason and how often
+      [#28](https://github.com/ulfben/linkedin-wordpress-mirror/pull/28)
+- [x] Posts LinkedIn rejects are recorded with their reason and how often
       they were seen; a post deleted on LinkedIn is dropped.
-- [ ] Square brackets in link addresses are percent-encoded, so a URL cannot
+      [#29](https://github.com/ulfben/linkedin-wordpress-mirror/pull/29)
+- [x] Square brackets in link addresses are percent-encoded, so a URL cannot
       become a WordPress shortcode.
-- [ ] Pull-request CI runs once, and Dependabot also updates the Python
+      [#30](https://github.com/ulfben/linkedin-wordpress-mirror/pull/30)
+- [x] Pull-request CI runs once, and Dependabot also updates the Python
       development dependencies.
+      [#31](https://github.com/ulfben/linkedin-wordpress-mirror/pull/31)
 - [x] Links to error pages, such as closed job ads, show their address
       instead of the error page's title.
       [#33](https://github.com/ulfben/linkedin-wordpress-mirror/pull/33)

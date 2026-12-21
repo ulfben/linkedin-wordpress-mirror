@@ -63,10 +63,7 @@ def stored_post(job: dict, organization: str):
         raise PermanentImportError(f"stored payload is not valid JSON: {exc}") from exc
     if raw is None:
         raise PermanentImportError("stored LinkedIn post payload is empty")
-    try:
-        post = parse_post(raw, organization)
-    except Exception as exc:
-        raise StageError("parse stored post", exc) from exc
+    post = parse_post(raw, organization)
     if post is None:
         raise PermanentImportError(skip_reason(raw, organization))
     return post
@@ -86,7 +83,7 @@ def attach_images(queue, wordpress, post, images: list[dict], directory: Path, d
             if row["attachment_id"]:
                 attachment = Attachment(image.urn, row["attachment_id"], row["attachment_url"])
             else:
-                attachment = run_stage(f"find image {position}", wordpress.find_image, post, image, position)
+                attachment = wordpress.find_image(post, image, position)
                 if attachment is None:
                     path, extension = run_stage(
                         f"download image {position}",
@@ -96,16 +93,16 @@ def attach_images(queue, wordpress, post, images: list[dict], directory: Path, d
                         image_position=position,
                     )
                     attachment = run_stage(
-                        f"import image {position}", wordpress.import_image, post, image, position, path, extension
-                    )
-                    run_stage(
                         f"import image {position}",
-                        queue.record_attachment,
-                        post.urn,
+                        wordpress.import_image,
+                        post,
+                        image,
                         position,
-                        attachment.id,
-                        attachment.url,
+                        path,
+                        extension,
+                        image_position=position,
                     )
+                    queue.record_attachment(post.urn, position, attachment.id, attachment.url)
             attachments.append(attachment)
     return post, attachments
 
@@ -113,35 +110,33 @@ def attach_images(queue, wordpress, post, images: list[dict], directory: Path, d
 def process_one(
     queue, wordpress, directory: Path, *, downloader=download_image, resolver=None, omit_trailing_people=True
 ) -> bool:
-    claimed = queue.claim()
-    if claimed is None:
-        return False
-    job, images = claimed
-    urn = job["urn"]
+    urn = None
     try:
+        claimed = queue.claim()
+        if claimed is None:
+            return False
+        job, images = claimed
+        urn = job["urn"]
         post = stored_post(job, queue.organization)
-        existing = run_stage("find existing post", wordpress.find_post, post)
+        existing = wordpress.find_post(post)
         if existing:
-            run_stage("find existing post", queue.finish, urn, existing)
+            queue.finish(urn, existing)
             return True
         post, attachments = attach_images(queue, wordpress, post, images, directory, downloader)
-        title, content, featured = run_stage(
-            "render post",
-            render_post,
-            post,
-            attachments,
-            resolver,
-            omit_trailing_people=omit_trailing_people,
-        )
-        wp_id = run_stage("create draft", wordpress.create_draft, post, title, content, featured)
-        run_stage("create draft", queue.finish, urn, wp_id)
+        title, content, featured = render_post(post, attachments, resolver, omit_trailing_people=omit_trailing_people)
+        wp_id = wordpress.create_draft(post, title, content, featured)
+        queue.finish(urn, wp_id)
         return True
     except PermanentImportError as exc:
+        if urn is None:
+            raise
         message = clean_message(exc)
         queue.fail(urn, f"parse stored post: {message}", None, final=True)
         print(f"Import of {urn} stopped: {message}", flush=True)
         return True
     except StageError as exc:
+        if urn is None:
+            raise
         # Keep the source manifest and completed attachment records for a safe retry.
         # Avoid persisting signed URLs or arbitrary remote response text in error messages.
         message = describe_error(exc.operation, exc.cause)
@@ -153,6 +148,9 @@ def process_one(
         # damaged queue row) is recorded too, so one job can't stop the worker
         # and come back first in line on every run.
         message = describe_error("import", exc)
+        if urn is None:
+            print(f"Worker stopped before claiming a job: {message}", flush=True)
+            return False
         queue.fail(urn, message)
         print(f"Import of {urn} failed: {message}", flush=True)
         return True

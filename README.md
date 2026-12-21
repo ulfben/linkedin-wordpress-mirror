@@ -19,7 +19,7 @@ It's currently running at the Department of Game Design at Uppsala University, w
 - Downloads images into the WordPress Media Library, preserving their order and using the first as the featured image.
 - Creates editable Gutenberg posts with their original publication dates and a link back to LinkedIn.
 - Saves everything as drafts, so you get to look it over before publishing.
-- Queues the valid posts in a batch even when LinkedIn cannot return another one, and reports each rejected post with a reason.
+- Queues the valid posts in a batch even when LinkedIn cannot return another one, and records each rejected post with a reason and how often it was seen.
 - Retries a failed import with growing gaps, stops after five attempts, and lets you retry a failed job by its LinkedIn URN.
 - Blocks a post whose image LinkedIn keeps reporting unavailable, with the image and status as the reason, until you retry it.
 
