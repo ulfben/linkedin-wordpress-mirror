@@ -13,6 +13,8 @@ from linkedin_mirror.transform import Attachment
 from linkedin_mirror.worker import process_one
 from tests.test_transform import IMAGE, ORG, URN, raw_post
 
+BAD = "urn:li:share:1000000000000000002"
+
 
 def batch(*posts):
     return {"results": {post["id"]: post for post in posts}}
@@ -148,15 +150,59 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT wp_id FROM jobs").fetchone()[0], 52)
 
     def test_partial_post_results_and_untrusted_cdn(self):
-        with self.assertRaises(ValueError):
-            self.queue.prepare({"results": {}, "errors": {URN: {"status": 403}}})
-        with self.assertRaises(ValueError):
-            self.queue.prepare({"requested_ids": [URN], "response": {"results": {}}})
+        rejected = self.queue.prepare({"results": {}, "errors": {URN: {"status": 403}}})
+        self.assertEqual(rejected["accepted"], 0)
+        self.assertEqual(rejected["rejected"], [{"id": URN, "reason": "LinkedIn reported status 403"}])
+        missing = self.queue.prepare({"requested_ids": [URN], "response": {"results": {}}})
+        self.assertEqual(missing["rejected"], [{"id": URN, "reason": "LinkedIn did not return this post"}])
         self.assertEqual(self.queue.prepare({"requested_ids": [URN], "response": batch(raw_post())})["accepted"], 1)
         self.assertFalse(valid_download_url("https://media.licdn.com.evil.example/a.jpg"))
         self.assertFalse(valid_download_url("http://media.licdn.com/a.jpg"))
         self.assertFalse(valid_download_url("https://127.0.0.1/a.jpg"))
         self.assertTrue(valid_download_url("https://media.licdn-ei.com/a.jpg"))
+
+    def test_partial_post_batch_queues_good_posts_and_reports_the_bad_ones(self):
+        bad = BAD
+        malformed = raw_post(BAD, content={"multiImage": "invalid"})
+        prepared = self.queue.prepare(
+            {
+                "results": {URN: raw_post(), bad: malformed},
+                "statuses": {URN: 200, bad: 404},
+                "errors": {bad: {"status": 404, "message": "Not found"}},
+            }
+        )
+        self.assertEqual(prepared["accepted"], 1)
+        self.assertEqual(prepared["not_found"], [bad])
+        self.assertEqual(prepared["rejected"], [{"id": bad, "reason": "LinkedIn reported status 404"}])
+        self.assertEqual(self.queue.status(), {"ready": 1})
+
+    def test_malformed_result_key_is_rejected_without_blocking_the_batch(self):
+        bad = BAD
+        wrong_id = raw_post()
+        wrong_id["id"] = "urn:li:share:1000000000000000003"
+        prepared = self.queue.prepare({"results": {URN: raw_post(), bad: wrong_id}})
+        self.assertEqual(prepared["accepted"], 1)
+        self.assertEqual(prepared["rejected"], [{"id": bad, "reason": "LinkedIn result key does not match post ID"}])
+
+    def test_null_multi_image_post_does_not_block_the_batch(self):
+        bad = BAD
+        prepared = self.queue.prepare({"results": {URN: raw_post(), bad: raw_post(bad, content={"multiImage": None})}})
+        self.assertEqual(prepared["accepted"], 2)
+        self.assertEqual(prepared["skipped"], 0)
+        self.assertEqual(prepared["rejected"], [])
+        self.assertEqual(self.queue.status(), {"ready": 2})
+
+    def test_malformed_image_result_is_rejected_without_losing_valid_updates(self):
+        self.queue.prepare(batch(raw_post(images=(IMAGE,))))
+        good = image_batch(IMAGE)["results"][IMAGE]
+        result = self.queue.supply_images(
+            {"results": {IMAGE: good, "urn:li:image:Bad": {"id": "urn:li:image:Other", "status": "AVAILABLE"}}}
+        )
+        self.assertEqual(result["supplied_references"], 1)
+        self.assertEqual(result["rejected"], [{"id": "urn:li:image:Bad", "reason": "Image result is invalid"}])
+        self.assertEqual(self.queue.status(), {"ready": 1})
+        with self.queue.connect() as db:
+            self.assertIsNotNone(db.execute("SELECT url FROM images WHERE urn=?", (IMAGE,)).fetchone()[0])
 
     def test_authenticated_bridge(self):
         token = "x" * 32

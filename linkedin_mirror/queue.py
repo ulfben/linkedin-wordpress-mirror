@@ -64,21 +64,67 @@ class Queue:
             response = response["response"]
         if not isinstance(response, dict) or not isinstance(response.get("results"), dict):
             raise ValueError("Expected a LinkedIn batch posts response with results")
-        if requested is not None and set(requested) != set(response["results"]):
-            raise ValueError("LinkedIn batch post results do not match the requested IDs; replay the acquisition")
-        if response.get("errors") or any(str(status) != "200" for status in (response.get("statuses") or {}).values()):
-            raise ValueError("LinkedIn batch post lookup was incomplete; replay the acquisition")
+        statuses = response.get("statuses") or {}
+        errors = response.get("errors") or {}
+        if not isinstance(statuses, dict) or not isinstance(errors, dict):
+            raise ValueError("Expected LinkedIn status and error maps")
 
         posts = []
         skipped = 0
+        rejected = []
+        not_found = []
+        rejected_ids = set()
         for urn, raw in response["results"].items():
-            post = parse_post(raw, self.organization)
-            if raw.get("id") != urn:
-                raise ValueError("LinkedIn result key does not match post ID")
+            if requested is not None and urn not in requested:
+                rejected.append({"id": urn, "reason": "LinkedIn returned an unrequested post"})
+                rejected_ids.add(urn)
+                continue
+            error = errors.get(urn)
+            error_status = error.get("status") if isinstance(error, dict) else None
+            status = statuses.get(urn, error_status)
+            if error is not None or (status is not None and str(status) != "200"):
+                reason = f"LinkedIn reported status {status}" if status is not None else "LinkedIn lookup failed"
+                rejected.append({"id": urn, "reason": reason})
+                rejected_ids.add(urn)
+                if str(status) == "404":
+                    not_found.append(urn)
+                continue
+            if not isinstance(raw, dict) or raw.get("id") != urn:
+                rejected.append({"id": urn, "reason": "LinkedIn result key does not match post ID"})
+                rejected_ids.add(urn)
+                continue
+            try:
+                post = parse_post(raw, self.organization)
+            except ValueError as exc:
+                rejected.append({"id": urn, "reason": str(exc)})
+                rejected_ids.add(urn)
+                continue
             if post is None:
                 skipped += 1
             else:
                 posts.append((post, raw))
+        if requested is not None:
+            for urn in requested:
+                if urn in response["results"] or urn in rejected_ids:
+                    continue
+                error = errors.get(urn)
+                error_status = error.get("status") if isinstance(error, dict) else None
+                status = statuses.get(urn, error_status)
+                reason = "LinkedIn did not return this post"
+                if status is not None:
+                    reason = f"LinkedIn reported status {status}"
+                rejected.append({"id": urn, "reason": reason})
+                rejected_ids.add(urn)
+                if str(status) == "404":
+                    not_found.append(urn)
+        for urn in errors:
+            if urn not in response["results"] and urn not in rejected_ids:
+                error = errors[urn]
+                status = error.get("status") if isinstance(error, dict) else None
+                reason = f"LinkedIn reported status {status}" if status is not None else "LinkedIn lookup failed"
+                rejected.append({"id": urn, "reason": reason})
+                if str(status) == "404":
+                    not_found.append(urn)
 
         now = int(time.time())
         inserted = 0
@@ -111,29 +157,44 @@ class Queue:
             {"ids_query": "List(" + ",".join(quote(urn, safe="") for urn in ids[i : i + 20]) + ")"}
             for i in range(0, len(ids), 20)
         ]
-        return {"accepted": inserted, "duplicates": len(posts) - inserted, "skipped": skipped, "image_batches": batches}
+        return {
+            "accepted": inserted,
+            "duplicates": len(posts) - inserted,
+            "skipped": skipped,
+            "rejected": rejected,
+            "not_found": not_found,
+            "image_batches": batches,
+        }
 
     def supply_images(self, response: dict) -> dict:
         if not isinstance(response, dict) or not isinstance(response.get("results"), dict):
             raise ValueError("Expected a LinkedIn batch images response with results")
         now = int(time.time())
         supplied = 0
-        rejected = 0
+        unavailable = 0
+        rejected = []
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             for urn, image in response["results"].items():
-                if not IMAGE_URN.fullmatch(urn) or not isinstance(image, dict) or image.get("id") != urn:
-                    raise ValueError("Invalid image result or mismatched image URN")
+                if (
+                    not isinstance(urn, str)
+                    or not IMAGE_URN.fullmatch(urn)
+                    or not isinstance(image, dict)
+                    or image.get("id") != urn
+                ):
+                    rejected.append({"id": str(urn), "reason": "Image result is invalid"})
+                    continue
+                status = image.get("status")
+                if status != "AVAILABLE":
+                    unavailable += 1
+                    rejected.append({"id": urn, "reason": f"LinkedIn reported status {status or 'UNKNOWN'}"})
+                    continue
                 url = image.get("downloadUrl")
                 expires = image.get("downloadUrlExpiresAt")
                 expires = int(expires / 1000) if isinstance(expires, (int, float)) else now + 600
-                if (
-                    image.get("status") != "AVAILABLE"
-                    or not isinstance(url, str)
-                    or not valid_download_url(url)
-                    or expires <= now + 30
-                ):
-                    rejected += 1
+                if not isinstance(url, str) or not valid_download_url(url) or expires <= now + 30:
+                    unavailable += 1
+                    rejected.append({"id": urn, "reason": "Image download URL is invalid or expired"})
                     continue
                 alt = image.get("altText")
                 cursor = db.execute(
@@ -146,8 +207,22 @@ class Queue:
                     (url, expires, alt if isinstance(alt, str) else None, urn),
                 )
                 supplied += cursor.rowcount
+            errors = response.get("errors") or {}
+            if not isinstance(errors, dict):
+                raise ValueError("Expected a LinkedIn image error map")
+            answered = set(response["results"])
+            for urn, error in errors.items():
+                if urn in answered:
+                    continue
+                status = error.get("status") if isinstance(error, dict) else None
+                reason = f"LinkedIn reported status {status}" if status is not None else "LinkedIn image lookup failed"
+                rejected.append({"id": str(urn), "reason": reason})
             self._refresh(db, now)
-        return {"supplied_references": supplied, "unavailable_images": rejected + len(response.get("errors") or {})}
+        return {
+            "supplied_references": supplied,
+            "unavailable_images": unavailable + len(response.get("errors") or {}),
+            "rejected": rejected,
+        }
 
     def claim(self):
         now = int(time.time())

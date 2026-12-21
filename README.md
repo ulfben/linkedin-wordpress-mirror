@@ -19,6 +19,7 @@ It's currently running at the Department of Game Design at Uppsala University, w
 - Downloads images into the WordPress Media Library, preserving their order and using the first as the featured image.
 - Creates editable Gutenberg posts with their original publication dates and a link back to LinkedIn.
 - Saves everything as drafts, so you get to look it over before publishing.
+- Queues the valid posts in a batch even when LinkedIn cannot return another one, and reports each rejected post with a reason.
 
 You can safely run the importer repeatedly. It keeps track of what it has imported, recovers from interrupted imports and avoids creating duplicate posts or attachments. It also recognises posts from previous imports that contain a link to the original LinkedIn post.
 
