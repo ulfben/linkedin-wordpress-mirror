@@ -2,10 +2,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
-from urllib.request import Request, build_opener
 
+from .http import request_without_redirects
 from .images import image_extension
-from .links import NoRedirect
 
 
 def valid_download_url(url: str) -> bool:
@@ -25,12 +24,11 @@ def valid_download_url(url: str) -> bool:
 
 def download_image(url: str, directory: Path, limit: int = 25 * 1024 * 1024) -> tuple[Path, str]:
     """Download only LinkedIn CDN URLs; inspect bytes rather than guessing JPEG."""
-    opener = build_opener(NoRedirect())
     for _ in range(4):
         if not valid_download_url(url):
             raise ValueError("Image URL is outside the permitted LinkedIn CDN hosts")
         try:
-            response = opener.open(Request(url, headers={"User-Agent": "LinkedInWordPressMirror/0.1"}), timeout=20)
+            response = request_without_redirects(url, 20)
             break
         except HTTPError as exc:
             with exc:

@@ -84,7 +84,8 @@ Simplify the code without changing what it does; the tests from steps 2 and
 
 - [x] Split `transform.py` into text, links, rendering and images.
       [#17](https://github.com/ulfben/linkedin-wordpress-mirror/pull/17)
-- [ ] One shared helper for requests that follow redirects by hand.
+- [x] One shared helper for requests that follow redirects by hand.
+      [#18](https://github.com/ulfben/linkedin-wordpress-mirror/pull/18)
 - [ ] Separate validating a batch from saving it in the queue.
 - [ ] Split the worker's import into steps with narrow error handling.
 - [ ] Look up existing WordPress posts by their source first, and search
