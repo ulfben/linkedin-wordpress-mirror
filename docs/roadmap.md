@@ -70,8 +70,9 @@ Each fix comes with a test that fails without it.
       [#12](https://github.com/ulfben/linkedin-wordpress-mirror/pull/12)
 - [x] The state directory and database are private whatever the umask.
       [#13](https://github.com/ulfben/linkedin-wordpress-mirror/pull/13)
-- [ ] Fetching page titles refuses every form of internal address,
+- [x] Fetching page titles refuses every form of internal address,
       including IPv6 transition addresses.
+      [#14](https://github.com/ulfben/linkedin-wordpress-mirror/pull/14)
 - [ ] Each shortened link gets its own time limit, so a post with many links
       doesn't lose the titles of the last ones.
 

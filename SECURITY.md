@@ -88,7 +88,8 @@ One current limit matters:
 
 Images are fetched only from HTTPS hosts under `*.licdn.com` or
 `*.licdn-ei.com`, on port 443, with redirects checked, and with a 25 MiB
-limit. Page-title fetches use only globally routable addresses and stop at
+limit. Page-title fetches use only globally routable addresses, refusing 6to4,
+Teredo and NAT64 transitions, and stop at
 512 KiB; redirects are followed as separate requests, and each target is
 checked the same way. Short-link resolution follows only LinkedIn's
 short-link and safety redirects.

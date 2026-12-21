@@ -2,16 +2,27 @@ import http.client
 import socket
 import ssl
 from html.parser import HTMLParser
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 from time import monotonic
 from urllib.parse import quote, urlsplit
 
 MAX_HTML_BYTES = 512_000
 
+# IPv6 forms that embed or translate another address. They are not a direct
+# public destination, and some Python versions still call them global.
+NON_PUBLIC_V6 = (
+    ip_network("2002::/16"),  # 6to4
+    ip_network("2001::/32"),  # Teredo
+    ip_network("64:ff9b::/96"),  # NAT64
+    ip_network("64:ff9b:1::/48"),  # Local-use NAT64
+)
+
 
 def public_address(address: str) -> bool:
     ip = ip_address(address)
     ip = getattr(ip, "ipv4_mapped", None) or ip
+    if ip.version == 6 and any(ip in network for network in NON_PUBLIC_V6):
+        return False
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 
