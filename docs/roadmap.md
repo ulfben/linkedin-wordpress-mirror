@@ -143,15 +143,19 @@ Run the WordPress side of the importer against a disposable WordPress in CI.
 Make the queue schema and the development setup easier to reason about, and
 document a tighter deployment.
 
-- [ ] Database changes are applied as ordered, versioned migrations; an
+- [x] Database changes are applied as ordered, versioned migrations; an
       existing queue opens unchanged.
-- [ ] CI reports branch coverage, checks that a built wheel contains the PHP
+      [#40](https://github.com/ulfben/linkedin-wordpress-mirror/pull/40)
+- [x] CI reports branch coverage, checks that a built wheel contains the PHP
       adapter and runs its command, and tests Python 3.14.
-- [ ] The deployment guide shows a root-owned application, sandboxed systemd
+      [#41](https://github.com/ulfben/linkedin-wordpress-mirror/pull/41)
+- [x] The deployment guide shows a root-owned application, sandboxed systemd
       units, how to keep Make from retaining post data, and the cost of a
       separate receiver user.
-- [ ] A slow DNS lookup or server cannot hold the worker past the time
+      [#42](https://github.com/ulfben/linkedin-wordpress-mirror/pull/42)
+- [x] A slow DNS lookup or server cannot hold the worker past the time
       budget for a post.
+      [#43](https://github.com/ulfben/linkedin-wordpress-mirror/pull/43)
 
 ## 8. Operator tools and releases
 
