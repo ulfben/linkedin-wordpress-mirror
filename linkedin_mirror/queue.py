@@ -1,4 +1,5 @@
 import json
+import math
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -13,6 +14,11 @@ SCHEMA_VERSION = 3
 MAX_ATTEMPTS = 5
 RETRY_BASE = 60
 RETRY_CAP = 3600
+IMAGE_URL_MIN_LIFETIME = 30
+# LinkedIn's signed CDN URLs can stay valid for weeks; only reject absurd values.
+IMAGE_URL_MAX_LIFETIME = 365 * 24 * 60 * 60
+# Used when LinkedIn gives no expiry.
+IMAGE_URL_DEFAULT_LIFETIME = 600
 
 
 @dataclass(frozen=True)
@@ -138,11 +144,11 @@ def parse_images(response: dict, now: int) -> ParsedImages:
             unavailable.append((urn, status))
             continue
         url = image.get("downloadUrl")
-        expires = image.get("downloadUrlExpiresAt")
-        expires = int(expires / 1000) if isinstance(expires, (int, float)) else now + 600
-        if not isinstance(url, str) or not valid_download_url(url) or expires <= now + 30:
+        expires = image_expiry(image.get("downloadUrlExpiresAt"), now)
+        if not isinstance(url, str) or not valid_download_url(url) or expires is None:
             unavailable_count += 1
             rejected.append({"id": urn, "reason": "Image download URL is invalid or expired"})
+            unavailable.append((urn, None))
             continue
         alt = image.get("altText")
         updates.append(ImageSupply(urn, url, expires, alt if isinstance(alt, str) else None))
@@ -157,6 +163,20 @@ def parse_images(response: dict, now: int) -> ParsedImages:
         reason = f"LinkedIn reported status {status}" if status is not None else "LinkedIn image lookup failed"
         rejected.append({"id": str(urn), "reason": reason})
     return ParsedImages(updates, unavailable, rejected, unavailable_count, len(errors))
+
+
+def image_expiry(value: object, now: int) -> int | None:
+    """Convert LinkedIn's millisecond expiry to seconds, or reject it."""
+    if value is None:
+        return now + IMAGE_URL_DEFAULT_LIFETIME
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    expires = int(value) // 1000
+    if not now + IMAGE_URL_MIN_LIFETIME < expires <= now + IMAGE_URL_MAX_LIFETIME:
+        return None
+    return expires
 
 
 SCHEMA = """

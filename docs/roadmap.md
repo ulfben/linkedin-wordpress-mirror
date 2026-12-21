@@ -102,8 +102,9 @@ Simplify the code without changing what it does; the tests from steps 2 and
 Make the importer survive bad input and keep a record of what it could not
 import.
 
-- [ ] An unexpected failure in one job, including an invalid image expiry,
+- [x] An unexpected failure in one job, including an invalid image expiry,
       is recorded, and the worker moves on to the next job.
+      [#27](https://github.com/ulfben/linkedin-wordpress-mirror/pull/27)
 - [ ] An image LinkedIn reports in its error map is retried three times and
       then blocks its post, like an unavailable image.
 - [ ] Posts LinkedIn rejects are recorded with their reason and how often
