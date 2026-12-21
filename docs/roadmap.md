@@ -60,7 +60,8 @@ Each fix comes with a test that fails without it.
       [#8](https://github.com/ulfben/linkedin-wordpress-mirror/pull/8)
 - [x] Square brackets in post text can't become WordPress shortcodes.
       [#9](https://github.com/ulfben/linkedin-wordpress-mirror/pull/9)
-- [ ] WP-CLI errors reach the log, and stray output can't break the import.
+- [x] WP-CLI errors reach the log, and stray output can't break the import.
+      [#10](https://github.com/ulfben/linkedin-wordpress-mirror/pull/10)
 - [ ] A post deleted in WordPress while the importer looks for duplicates
       no longer causes a PHP error.
 - [ ] A busy queue returns "try again", and a server error is no longer
