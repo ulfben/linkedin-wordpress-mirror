@@ -216,22 +216,27 @@ class QueueTests(unittest.TestCase):
         self.queue.prepare(batch(raw_post()))
         wp = FakeWordPress()
         wp.fail_always = True
+        expected_delays = [60, 120, 240, 480]
         delays = []
         for _ in range(5):
             before = int(time.time())
             with redirect_stdout(StringIO()):
                 self.assertTrue(process_one(self.queue, wp, self.root))
+            after = int(time.time())
             with self.queue.connect() as db:
                 job = db.execute("SELECT state, attempts, error, retry_at FROM jobs").fetchone()
                 self.assertEqual(job["attempts"], len(delays) + 1)
                 self.assertIn("create draft: RuntimeError: simulated WordPress failure", job["error"])
                 if job["attempts"] < 5:
                     self.assertIn(job["state"], ("pending", "ready"))
+                    expected = expected_delays[len(delays)]
+                    self.assertGreaterEqual(job["retry_at"], before + expected)
+                    self.assertLessEqual(job["retry_at"], after + expected)
                     delays.append(job["retry_at"] - before)
                     db.execute("UPDATE jobs SET retry_at=0")
         self.assertEqual(job["state"], "failed")
         self.assertEqual(job["retry_at"], 0)
-        self.assertEqual(delays, [60, 120, 240, 480])
+        self.assertEqual(len(delays), 4)
         status = self.queue.status()
         self.assertEqual(status["counts"], {"failed": 1})
         self.assertEqual(
