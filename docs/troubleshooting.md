@@ -96,6 +96,42 @@ If the worker exits at once, check `worker.lock` in the state directory and
 whether another worker still holds it. Do not delete the lock file while a
 worker is running.
 
+## `doctor` reports FAIL
+
+`linkedin-wordpress-mirror doctor` prints one `ok` or `FAIL` line per check
+and exits non-zero if any check fails. It only reads; running it does not
+create or change the queue. The check names are stable:
+
+- **organization URN** — set `LINKEDIN_ORGANIZATION_URN` to a value such as
+  `urn:li:organization:123456`.
+- **receiver token** — set `MIRROR_TOKEN` to a random secret of at least 32
+  characters. The receiver uses the same minimum.
+- **state directory** — `MIRROR_STATE_DIR` must exist, be writable and
+  executable by the service user, and have mode `0700`. `doctor` never
+  creates it. Create it as described in
+  [Deployment](deployment.md#create-the-service-user-and-directories).
+- **queue database** — if `queue.sqlite3` exists, it must be readable by the
+  service user, have mode `0600`, and not come from a newer version of the
+  program. An older schema is reported as `ok`; the next start upgrades it.
+  A missing database is also `ok`; the first batch creates it.
+- **WP-CLI** — `WP_CLI` (or `wp` on `PATH`) must run `wp --info`. Check the
+  path and that the service user may execute it.
+- **WordPress** — `WORDPRESS_PATH` must be a directory, and `wp --path=...`
+  `core is-installed` must succeed. The same line also checks that
+  `WORDPRESS_AUTHOR_ID` is a positive number naming an existing user, that a
+  non-zero `WORDPRESS_CATEGORY_ID` or `WORDPRESS_TAG_ID` names an existing
+  term, and that `wp-content/uploads` is writable. A category or tag ID of
+  zero is skipped.
+
+Run it with the same environment and user as the service. In the example
+deployment that is:
+
+```sh
+sudo -u linkedin-mirror -H bash -c \
+  'set -a; . /etc/linkedin-mirror/environment; set +a;
+   /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor'
+```
+
 ## Link titles are missing
 
 Each shortened link gets five seconds to resolve, and all links in one post
