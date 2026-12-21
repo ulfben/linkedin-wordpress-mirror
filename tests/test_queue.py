@@ -223,6 +223,24 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(prepared["rejected"], [{"id": bad, "reason": "LinkedIn reported status 404"}])
         self.assertEqual(self.counts(), {"ready": 1})
 
+    def test_rejected_posts_are_recorded_and_counted(self):
+        rejected = {"results": {}, "errors": {URN: {"status": 503, "message": "Temporarily unavailable"}}}
+        self.queue.prepare(rejected)
+        self.queue.prepare(rejected)
+        self.assertEqual(
+            self.queue.status()["rejected"],
+            [{"urn": URN, "reason": "LinkedIn reported status 503", "seen": 2}],
+        )
+
+    def test_deleted_posts_are_not_recorded(self):
+        self.queue.prepare({"results": {}, "errors": {URN: {"status": 404, "message": "Not found"}}})
+        self.assertEqual(self.queue.status()["rejected"], [])
+
+    def test_an_accepted_post_clears_its_old_rejection(self):
+        self.queue.prepare({"results": {}, "errors": {URN: {"status": 503}}})
+        self.queue.prepare(batch(raw_post()))
+        self.assertEqual(self.queue.status()["rejected"], [])
+
     def test_malformed_result_key_is_rejected_without_blocking_the_batch(self):
         bad = BAD
         wrong_id = raw_post()
@@ -405,7 +423,7 @@ class QueueTests(unittest.TestCase):
 
         queue = Queue(path, ORG)
         with queue.connect() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
             job = db.execute("SELECT state, attempts, error FROM jobs").fetchone()
             self.assertEqual((job["state"], job["attempts"], job["error"]), ("pending", 0, None))
             image = db.execute("SELECT urn, position FROM images").fetchone()
@@ -413,6 +431,59 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(queue.status()["counts"], {"pending": 1})
         self.assertEqual(queue.prepare({"results": {}})["image_batches"], [])
         self.assertEqual(queue.status()["counts"], {"ready": 1})
+
+    def test_opens_a_version_3_queue_and_adds_seen_posts(self):
+        version_3 = """
+        CREATE TABLE jobs (
+            urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed','blocked')),
+            wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE images (
+            post_urn TEXT NOT NULL REFERENCES jobs(urn) ON DELETE CASCADE,
+            position INTEGER NOT NULL, urn TEXT NOT NULL, url TEXT, expires INTEGER,
+            attachment_id INTEGER, attachment_url TEXT, alt_text TEXT,
+            unavailable_attempts INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (post_urn, position)
+        );
+        CREATE INDEX images_urn ON images(urn);
+        PRAGMA user_version=3;
+        """
+        path = self.root / "version3.sqlite3"
+        db = sqlite3.connect(path)
+        db.executescript(version_3)
+        db.execute(
+            "INSERT INTO jobs (urn,payload,published_ms,state,error,retry_at,attempts) VALUES (?,?,?,?,?,?,?)",
+            (URN, json.dumps(raw_post(images=(IMAGE,))), 1669550430000, "failed", "import: RuntimeError", 0, 4),
+        )
+        db.execute(
+            "INSERT INTO jobs (urn,payload,published_ms,state,error,retry_at) VALUES (?,?,?,?,?,?)",
+            (BAD, None, 1669550431000, "blocked", "block image: urn:li:image:Other is unavailable", 0),
+        )
+        db.execute(
+            "INSERT INTO images (post_urn,position,urn,url,unavailable_attempts) VALUES (?,?,?,?,?)",
+            (URN, 1, IMAGE, "https://media.licdn.com/example.jpg?signature=x", 2),
+        )
+        db.commit()
+        db.close()
+
+        queue = Queue(path, ORG)
+        with queue.connect() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(
+                [tuple(row) for row in db.execute("SELECT urn, state, attempts FROM jobs ORDER BY urn")],
+                [(URN, "failed", 4), (BAD, "blocked", 0)],
+            )
+            image = db.execute("SELECT urn, unavailable_attempts FROM images").fetchone()
+            self.assertEqual((image["urn"], image["unavailable_attempts"]), (IMAGE, 2))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM seen_posts").fetchone()[0], 0)
+        self.assertEqual(queue.status()["counts"], {"failed": 1, "blocked": 1})
+        self.assertEqual(queue.status()["rejected"], [])
+        queue.prepare({"results": {}, "errors": {URN: {"status": 503}}})
+        self.assertEqual(
+            queue.status()["rejected"], [{"urn": URN, "reason": "LinkedIn reported status 503", "seen": 1}]
+        )
 
     def test_image_unavailable_three_times_blocks_its_job(self):
         self.queue.prepare(batch(raw_post(images=(IMAGE,))))
@@ -511,7 +582,7 @@ class QueueTests(unittest.TestCase):
 
         queue = Queue(path, ORG)
         with queue.connect() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
             job = db.execute("SELECT state, attempts, error FROM jobs").fetchone()
             self.assertEqual((job["state"], job["attempts"]), ("failed", 4))
             self.assertEqual(db.execute("SELECT unavailable_attempts FROM images").fetchone()[0], 0)
@@ -530,11 +601,13 @@ class QueueTests(unittest.TestCase):
         token = "x" * 32
         app = build_app(self.queue, token)
         self.assertEqual(
-            bridge_call(app, token, "GET", "/status"), ("200 OK", {"counts": {}, "failed": [], "blocked": []})
+            bridge_call(app, token, "GET", "/status"),
+            ("200 OK", {"counts": {}, "failed": [], "blocked": [], "rejected": []}),
         )
         self.queue.prepare(batch(raw_post()))
         self.assertEqual(
-            bridge_call(app, token, "GET", "/status"), ("200 OK", {"counts": {"ready": 1}, "failed": [], "blocked": []})
+            bridge_call(app, token, "GET", "/status"),
+            ("200 OK", {"counts": {"ready": 1}, "failed": [], "blocked": [], "rejected": []}),
         )
         self.assertEqual(bridge_call(app, token, "GET", "/missing")[0], "404 Not Found")
         self.assertEqual(

@@ -108,8 +108,9 @@ import.
 - [x] An image LinkedIn reports in its error map is retried three times and
       then blocks its post, like an unavailable image.
       [#28](https://github.com/ulfben/linkedin-wordpress-mirror/pull/28)
-- [ ] Posts LinkedIn rejects are recorded with their reason and how often
+- [x] Posts LinkedIn rejects are recorded with their reason and how often
       they were seen; a post deleted on LinkedIn is dropped.
+      [#29](https://github.com/ulfben/linkedin-wordpress-mirror/pull/29)
 - [x] Square brackets in link addresses are percent-encoded, so a URL cannot
       become a WordPress shortcode.
       [#30](https://github.com/ulfben/linkedin-wordpress-mirror/pull/30)
