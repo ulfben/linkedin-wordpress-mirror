@@ -215,6 +215,37 @@ class QueueTests(unittest.TestCase):
         with self.queue.connect() as db:
             self.assertEqual(db.execute("SELECT wp_id FROM jobs").fetchone()[0], 52)
 
+    def test_cached_attachment_deleted_in_wordpress_is_imported_again(self):
+        self.queue.prepare(batch(raw_post(images=(IMAGE,))))
+        self.queue.supply_images(image_batch(IMAGE))
+        wp = FakeWordPress()
+        wp.fail_once = True
+        with redirect_stdout(StringIO()):
+            self.assertTrue(process_one(self.queue, wp, self.root, downloader=fake_download))
+        self.assertEqual(len(wp.media), 1)
+        del wp.media[URN, 1]
+        with self.queue.connect() as db:
+            db.execute("UPDATE jobs SET retry_at=0")
+        with redirect_stdout(StringIO()) as log:
+            self.assertTrue(process_one(self.queue, wp, self.root, downloader=fake_download))
+        self.assertEqual(wp.posts, {})
+        self.assertIn("confirm image 1: MissingAttachmentError", log.getvalue())
+        self.assertEqual(self.counts(), {"pending": 1})
+        with self.queue.connect() as db:
+            row = db.execute("SELECT attachment_id, url FROM images").fetchone()
+        self.assertEqual((row["attachment_id"], row["url"]), (None, None))
+        self.assertEqual(
+            self.queue.prepare({"results": {}})["image_batches"],
+            [{"ids_query": "List(urn%3Ali%3Aimage%3AExampleA)"}],
+        )
+        self.queue.supply_images(image_batch(IMAGE))
+        with self.queue.connect() as db:
+            db.execute("UPDATE jobs SET retry_at=0")
+        self.assertTrue(process_one(self.queue, wp, self.root, downloader=fake_download))
+        self.assertEqual(len(wp.media), 1)
+        self.assertEqual(len(wp.posts), 1)
+        self.assertEqual(self.counts(), {"imported": 1})
+
     def test_partial_post_results_and_untrusted_cdn(self):
         rejected = self.queue.prepare({"results": {}, "errors": {URN: {"status": 403}}})
         self.assertEqual(rejected["accepted"], 0)
