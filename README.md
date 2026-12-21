@@ -60,7 +60,9 @@ You'll need:
 
 - A Linux host with Python 3.11 or later and WP-CLI.
 - An existing WordPress installation.
-- A Make account with a LinkedIn connection that can access your organisation's posts and images.
+- A LinkedIn account that administers the organisation page.
+- A Make account with a LinkedIn connection that can read that page's posts and images.
+- A TLS reverse proxy that can expose the receiver under a dedicated path.
 
 The importer itself uses only the Python standard library.
 
@@ -68,9 +70,12 @@ The repository includes:
 
 - Make blueprints for routine imports and recovery of interrupted jobs.
 - A Python service for receiving, queuing and processing imports.
-- An optional WordPress plugin to preserve historical publication dates when bulk-publishing drafts.
+- A recommended WordPress plugin to preserve historical publication dates when bulk-publishing drafts.
 
-See the [deployment instructions](docs/deployment.md) for the full setup.
+See the [deployment instructions](docs/deployment.md) for the full setup,
+[configuration](docs/configuration.md) for every environment variable,
+[troubleshooting](docs/troubleshooting.md) for common failures, and
+[security](SECURITY.md) for the bridge token and network setup.
 
 The [roadmap](docs/roadmap.md) lists planned work.
 
