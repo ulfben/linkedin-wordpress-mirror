@@ -93,8 +93,9 @@ Simplify the code without changing what it does; the tests from steps 2 and
 - [x] Look up existing WordPress posts by their source first, and search
       post content only as a fallback.
       [#21](https://github.com/ulfben/linkedin-wordpress-mirror/pull/21)
-- [ ] Move the dates plugin out of the Python package into a folder of its
+- [x] Move the dates plugin out of the Python package into a folder of its
       own, and make `make/` an explicit package.
+      [#22](https://github.com/ulfben/linkedin-wordpress-mirror/pull/22)
 
 ## 5. Under consideration
 
