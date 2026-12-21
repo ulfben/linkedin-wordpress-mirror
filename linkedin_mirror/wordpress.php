@@ -18,17 +18,28 @@ function lm_post_urn($urn) {
 function lm_find_post($urn, $slug) {
     global $wpdb;
     $urn = lm_post_urn($urn);
-    // Also recognize earlier imports that used a source link or deterministic slug.
-    $url = 'https://www.linkedin.com/feed/update/';
+    // Source metadata and the deterministic slug identify current imports.
     $candidates = $wpdb->get_col($wpdb->prepare(
         "SELECT DISTINCT p.ID FROM {$wpdb->posts} p
          LEFT JOIN {$wpdb->postmeta} m ON m.post_id=p.ID AND m.meta_key='_linkedin_mirror_source'
          WHERE p.post_type='post' AND p.post_status NOT IN ('trash','auto-draft')
-           AND (p.post_name<>%s OR m.meta_value=%s)
-           AND (m.meta_value=%s OR p.post_name=%s OR p.post_content LIKE %s OR p.post_content LIKE %s)",
-        'test-' . $slug, $urn, $urn, $slug, '%' . $wpdb->esc_like($url . $urn . '/') . '%',
-        '%' . $wpdb->esc_like($url . rawurlencode($urn) . '/') . '%'
+           AND (m.meta_value=%s OR p.post_name=%s)
+         ORDER BY p.ID LIMIT 2",
+        $urn, $slug
     ));
+    if (!$candidates) {
+        // Earlier imports may only carry the source link at the end of the text.
+        $url = 'https://www.linkedin.com/feed/update/';
+        $candidates = $wpdb->get_col($wpdb->prepare(
+            "SELECT DISTINCT p.ID FROM {$wpdb->posts} p
+             WHERE p.post_type='post' AND p.post_status NOT IN ('trash','auto-draft')
+               AND p.post_name<>%s
+               AND (p.post_name=%s OR p.post_content LIKE %s OR p.post_content LIKE %s)
+             ORDER BY p.ID LIMIT 2",
+            'test-' . $slug, $slug, '%' . $wpdb->esc_like($url . $urn . '/') . '%',
+            '%' . $wpdb->esc_like($url . rawurlencode($urn) . '/') . '%'
+        ));
+    }
     $ids = [];
     foreach ($candidates as $candidate) {
         $post = get_post((int) $candidate);
