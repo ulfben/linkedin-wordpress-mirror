@@ -4,7 +4,8 @@ from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, build_opener
 
-from .transform import NoRedirect, image_extension
+from .images import image_extension
+from .links import NoRedirect
 
 
 def valid_download_url(url: str) -> bool:

@@ -5,7 +5,7 @@ import subprocess  # nosec B404
 from pathlib import Path
 
 from .model import ImageRef, Post
-from .transform import Attachment
+from .render import Attachment
 
 JSON_MARKER = "--LINKEDIN-MIRROR-JSON--"
 

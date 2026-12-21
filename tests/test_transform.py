@@ -2,19 +2,12 @@ import unittest
 from datetime import UTC, datetime
 from unittest.mock import patch
 
+from linkedin_mirror.images import image_extension
+from linkedin_mirror.links import resolve_link, resolve_url
 from linkedin_mirror.model import ImageRef, parse_post
 from linkedin_mirror.page_titles import fetch_html, public_address
-from linkedin_mirror.transform import (
-    Attachment,
-    embed_youtube_links,
-    image_extension,
-    paragraph_block,
-    parse_little,
-    render_post,
-    resolve_link,
-    resolve_url,
-    youtube_video_url,
-)
+from linkedin_mirror.render import Attachment, embed_youtube_links, paragraph_block, render_post, youtube_video_url
+from linkedin_mirror.text import parse_little
 
 ORG = "urn:li:organization:12345"
 URN = "urn:li:share:1000000000000000000"
@@ -215,9 +208,9 @@ class TransformTests(unittest.TestCase):
         commentary = " ".join(f"https://lnkd.in/x{index}" for index in range(8))
         post = parse_post(raw_post(commentary=commentary), ORG)
         with (
-            patch("linkedin_mirror.transform.monotonic", side_effect=lambda: clock[0]),
-            patch("linkedin_mirror.transform.resolve_link", side_effect=fake_resolve),
-            self.assertLogs("linkedin_mirror.transform", level="WARNING") as logs,
+            patch("linkedin_mirror.links.monotonic", side_effect=lambda: clock[0]),
+            patch("linkedin_mirror.links.resolve_link", side_effect=fake_resolve),
+            self.assertLogs("linkedin_mirror.links", level="WARNING") as logs,
         ):
             _, html, _ = render_post(post, [])
         self.assertEqual(deadlines, [5.0, 10.0, 15.0, 20.0, 25.0, 30.0])
