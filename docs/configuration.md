@@ -62,7 +62,13 @@ state, attempts, last error, next retry time in ISO 8601 UTC (or `null`) and
 the image URNs it is waiting for; and list every failed or blocked job with
 its URN, attempt count and error under `failed` and `blocked`. Posts LinkedIn
 rejected are under `rejected`, with their URN, the reason and how many times
-they were seen. To put one back in the queue:
+they were seen. Posts that stopped being eligible for the mirror — because
+they became a reshare, changed author or are no longer public — are recorded
+in the same table as `skipped`, with a reason, so a later report can account
+for them. `linkedin-wordpress-mirror report` counts every post the mirror has
+seen by what became of it, and groups the rejected and skipped reasons; add
+`--json` for machine-readable output. To put a rejected post back in the
+queue:
 
 ```sh
 linkedin-wordpress-mirror retry urn:li:share:1234567890

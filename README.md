@@ -22,6 +22,7 @@ It's currently running at the Department of Game Design at Uppsala University, w
 - Queues the valid posts in a batch even when LinkedIn cannot return another one, and records each rejected post with a reason and how often it was seen.
 - Retries a failed import with growing gaps, stops after five attempts, and lets you retry a failed job by its LinkedIn URN.
 - Blocks a post whose image LinkedIn keeps reporting unavailable, with the image and status as the reason, until you retry it.
+- Reports what became of every post it has seen — imported, waiting, failed, blocked, rejected or skipped — and groups the rejection and skip reasons, so you can tell how complete the archive is.
 
 You can safely run the importer repeatedly. It keeps track of what it has imported, recovers from interrupted imports and avoids creating duplicate posts or attachments. It also recognises posts from previous imports that contain a link to the original LinkedIn post.
 
