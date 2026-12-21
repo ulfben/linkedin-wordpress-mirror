@@ -1,6 +1,8 @@
 import http.client
+import queue
 import socket
 import ssl
+import threading
 from html.parser import HTMLParser
 from ipaddress import ip_address, ip_network
 from time import monotonic
@@ -26,6 +28,34 @@ def public_address(address: str) -> bool:
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 
+def _resolve_addresses(host: str, port: int, deadline: float) -> list[tuple]:
+    """Resolve on a daemon thread, so a stuck resolver cannot outlast the budget.
+
+    concurrent.futures joins its workers at interpreter exit, so a resolver
+    stuck in a system call would still delay shutdown. A daemon thread and a
+    queue let the fetch abandon the lookup and return.
+    """
+    result: queue.Queue = queue.Queue(maxsize=1)
+
+    def lookup() -> None:
+        try:
+            result.put(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+        except BaseException as exc:  # handed to the waiting thread
+            result.put(exc)
+
+    threading.Thread(target=lookup, name="page-lookup", daemon=True).start()
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Page fetch timed out")
+    try:
+        outcome = result.get(timeout=remaining)
+    except queue.Empty:
+        raise TimeoutError("Page fetch timed out") from None
+    if isinstance(outcome, BaseException):
+        raise outcome
+    return outcome
+
+
 def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
     """Fetch bounded HTML from a public HTTP(S) address, without following redirects."""
     parts = urlsplit(url)
@@ -36,7 +66,7 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
         raise ValueError("Unsupported page port")
     host = parts.hostname.encode("idna").decode("ascii")
     deadline = monotonic() + timeout
-    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    addresses = _resolve_addresses(host, port, deadline)
 
     for family, kind, protocol, _, address in addresses:
         host_address = address[0]
@@ -44,7 +74,7 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
             continue
         remaining = deadline - monotonic()
         if remaining <= 0:
-            raise TimeoutError("Page lookup timed out")
+            raise TimeoutError("Page fetch timed out")
         # Connect to the checked address itself. TLS still verifies the original
         # hostname, so a DNS change cannot redirect this connection internally.
         sock = socket.socket(family, kind, protocol)
@@ -60,6 +90,11 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
     else:
         raise OSError("No reachable public page address")
 
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        sock.close()
+        raise TimeoutError("Page fetch timed out")
+    sock.settimeout(remaining)
     connection_type = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
     connection = connection_type(host, port, timeout=remaining)
     connection.sock = sock
@@ -72,6 +107,10 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
             path,
             headers={"User-Agent": "LinkedInWordPressMirror/0.1", "Accept": "text/html,application/xhtml+xml"},
         )
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Page fetch timed out")
+        sock.settimeout(remaining)
         with connection.getresponse() as response:
             if 300 <= response.status < 400:
                 return response.getheader("Location"), ""
@@ -81,7 +120,11 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
             ):
                 return None, ""
             body = bytearray()
-            while len(body) < MAX_HTML_BYTES and monotonic() < deadline:
+            while len(body) < MAX_HTML_BYTES:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    break
+                sock.settimeout(remaining)
                 chunk = response.read1(min(65536, MAX_HTML_BYTES - len(body)))
                 if not chunk:
                     break

@@ -1,7 +1,9 @@
 import io
 import socket
+import time
 import unittest
 from email.message import Message
+from time import monotonic
 from unittest.mock import patch
 
 from linkedin_mirror.page_titles import MAX_HTML_BYTES, fetch_html
@@ -100,3 +102,18 @@ class FetchHtmlTests(unittest.TestCase):
     def test_private_addresses_are_refused(self):
         with self.assertRaisesRegex(OSError, "No reachable public page address"):
             self.fetch(FakeResponse(200), hosts=("127.0.0.1",))
+
+    def test_slow_lookup_is_bounded_by_the_timeout(self):
+        def slow_lookup(*args, **kwargs):
+            time.sleep(0.5)
+            return addresses("93.184.216.34")
+
+        started = monotonic()
+        with (
+            patch("linkedin_mirror.page_titles.socket.getaddrinfo", side_effect=slow_lookup),
+            patch("linkedin_mirror.page_titles.socket.socket") as connect,
+        ):
+            with self.assertRaisesRegex(TimeoutError, "Page fetch timed out"):
+                fetch_html(URL, 0.05)
+            connect.assert_not_called()
+        self.assertLess(monotonic() - started, 0.4)

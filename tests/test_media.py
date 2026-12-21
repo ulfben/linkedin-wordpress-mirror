@@ -1,4 +1,5 @@
 import io
+import time
 import unittest
 from email.message import Message
 from pathlib import Path
@@ -23,6 +24,19 @@ class FakeResponse:
 
     def __exit__(self, *args):
         pass
+
+
+class SlowAfterHeader(FakeResponse):
+    def __init__(self, body, delay):
+        super().__init__(body)
+        self.delay = delay
+        self.calls = 0
+
+    def read(self, size=-1):
+        self.calls += 1
+        if self.calls > 1:
+            time.sleep(self.delay)
+        return super().read(size)
 
 
 class FakeOpener:
@@ -50,10 +64,10 @@ class DownloadImageTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def download(self, *results, limit=25 * 1024 * 1024):
+    def download(self, *results, limit=25 * 1024 * 1024, timeout=60):
         opener = FakeOpener(*results)
         with patch("linkedin_mirror.http.build_opener", return_value=opener):
-            return download_image(URL, self.directory, limit=limit)
+            return download_image(URL, self.directory, limit=limit, timeout=timeout)
 
     def test_redirect_to_another_host_is_refused(self):
         with self.assertRaisesRegex(ValueError, "outside the permitted LinkedIn CDN hosts"):
@@ -73,6 +87,12 @@ class DownloadImageTests(unittest.TestCase):
     def test_body_without_an_image_signature_is_removed(self):
         with self.assertRaisesRegex(ValueError, "Unsupported image signature"):
             self.download(FakeResponse(b"this is not an image"))
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_slow_body_is_bounded_and_its_file_is_removed(self):
+        body = b"\xff\xd8\xff" + b"x" * 1000
+        with self.assertRaisesRegex(TimeoutError, "Image download timed out"):
+            self.download(SlowAfterHeader(body, 0.2), timeout=0.05)
         self.assertEqual(list(self.directory.iterdir()), [])
 
     def test_downloaded_image_is_named_by_its_signature(self):
