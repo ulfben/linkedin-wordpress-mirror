@@ -97,11 +97,75 @@ Simplify the code without changing what it does; the tests from steps 2 and
       own, and make `make/` an explicit package.
       [#22](https://github.com/ulfben/linkedin-wordpress-mirror/pull/22)
 
-## 5. Under consideration
+## 5. Reliability fixes
+
+Make the importer survive bad input and keep a record of what it could not
+import.
+
+- [ ] An unexpected failure in one job, including an invalid image expiry,
+      is recorded, and the worker moves on to the next job.
+- [ ] An image LinkedIn reports in its error map is retried three times and
+      then blocks its post, like an unavailable image.
+- [ ] Posts LinkedIn rejects are recorded with their reason and how often
+      they were seen; a post deleted on LinkedIn is dropped.
+- [ ] Square brackets in link addresses are percent-encoded, so a URL cannot
+      become a WordPress shortcode.
+- [ ] Pull-request CI runs once, and Dependabot also updates the Python
+      development dependencies.
+
+## 6. Tests against a real WordPress
+
+Run the WordPress side of the importer against a disposable WordPress in CI.
+
+- [ ] A CI job installs WordPress and MariaDB and checks drafts, media,
+      duplicate detection and shortcode escaping against the real functions;
+      contributors can run it with Docker or skip it with a clear message.
+- [ ] A draft left half-written by an interrupted import is recognised and
+      completed on the next run instead of being treated as finished.
+- [ ] Duplicate detection checks every content match, not just the first two.
+- [ ] Attachments are found by their stored LinkedIn metadata instead of
+      their editable title.
+
+## 7. Maintainability, development tools and hardening
+
+Make the queue schema and the development setup easier to reason about, and
+document a tighter deployment.
+
+- [ ] Database changes are applied as ordered, versioned migrations; an
+      existing queue opens unchanged.
+- [ ] CI reports branch coverage, checks that a built wheel contains the PHP
+      adapter and runs its command, and tests Python 3.14.
+- [ ] The deployment guide shows a root-owned application, sandboxed systemd
+      units, how to keep Make from retaining post data, and the cost of a
+      separate receiver user.
+- [ ] A slow DNS lookup or server cannot hold the worker past the time
+      budget for a post.
+
+## 8. Operator tools and releases
+
+Help an operator see what happened and install a known version.
+
+- [ ] A `doctor` command checks the configuration, state directory, WP-CLI,
+      WordPress access and upload permissions before the first import.
+- [ ] `status` explains why each pending job waits: its images, last error
+      and next retry.
+- [ ] An archive report counts posts seen, imported, rejected, skipped and
+      blocked, with reasons.
+- [ ] The project has a version number, a changelog, a first tagged release,
+      and install and upgrade instructions that use tags.
+
+## 9. Under consideration
 
 Not planned yet; each needs a decision first.
 
 - [ ] Update an imported draft when its LinkedIn post is edited. Today the
       first import is kept.
 - [ ] Import a post without an image that is permanently unavailable,
-      behind a setting, instead of holding the post back.
+      behind a setting, and put a visible note in the draft naming the
+      missing image.
+- [ ] Fetch or retry a specific post by its LinkedIn URN, without resetting
+      the acquisition scenario.
+- [ ] Reconcile the queue with WordPress after a restore or a manual
+      deletion.
+- [ ] Report content the importer leaves out, such as native videos and
+      documents.
