@@ -8,7 +8,7 @@ from pathlib import Path
 from wsgiref.simple_server import make_server
 
 from .model import ORGANIZATION_URN
-from .queue import Queue
+from .queue import Queue, ValidationError
 from .wordpress import WordPress
 from .worker import process_one
 
@@ -57,7 +57,10 @@ def build_app(queue: Queue, token: str):
         if environ.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower() != "application/json":
             return respond("415 Unsupported Media Type", {"error": "Expected application/json"})
         try:
-            length = int(environ.get("CONTENT_LENGTH", "0"))
+            try:
+                length = int(environ.get("CONTENT_LENGTH", "0"))
+            except ValueError:
+                return respond("400 Bad Request", {"error": "Invalid request size"})
             if not 0 < length <= 4 * 1024 * 1024:
                 return respond("413 Payload Too Large", {"error": "Invalid request size"})
             raw = environ["wsgi.input"].read(length)
@@ -69,7 +72,7 @@ def build_app(queue: Queue, token: str):
                 return respond("400 Bad Request", {"error": "Invalid JSON payload"})
             result = queue.prepare(payload) if path == "/prepare" else queue.supply_images(payload)
             return respond("200 OK", result)
-        except ValueError as exc:
+        except ValidationError as exc:
             return respond("400 Bad Request", {"error": str(exc)})
         except sqlite3.OperationalError as exc:
             if "locked" in str(exc).lower() or "busy" in str(exc).lower():
