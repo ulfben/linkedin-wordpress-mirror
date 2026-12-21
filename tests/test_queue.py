@@ -6,7 +6,7 @@ from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from test_transform import IMAGE, ORG, URN, raw_post
+from tests.test_transform import IMAGE, ORG, URN, raw_post
 
 from linkedin_mirror.__main__ import build_app
 from linkedin_mirror.media import valid_download_url
