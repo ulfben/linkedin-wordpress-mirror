@@ -15,7 +15,10 @@ MAX_ATTEMPTS = 5
 RETRY_BASE = 60
 RETRY_CAP = 3600
 IMAGE_URL_MIN_LIFETIME = 30
-IMAGE_URL_MAX_LIFETIME = 24 * 60 * 60
+# LinkedIn's signed CDN URLs can stay valid for weeks; only reject absurd values.
+IMAGE_URL_MAX_LIFETIME = 365 * 24 * 60 * 60
+# Used when LinkedIn gives no expiry.
+IMAGE_URL_DEFAULT_LIFETIME = 600
 
 
 @dataclass(frozen=True)
@@ -164,6 +167,8 @@ def parse_images(response: dict, now: int) -> ParsedImages:
 
 def image_expiry(value: object, now: int) -> int | None:
     """Convert LinkedIn's millisecond expiry to seconds, or reject it."""
+    if value is None:
+        return now + IMAGE_URL_DEFAULT_LIFETIME
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     if isinstance(value, float) and not math.isfinite(value):
