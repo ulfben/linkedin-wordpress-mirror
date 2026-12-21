@@ -51,6 +51,17 @@ reports as `404` also appears in `not_found`. The next run asks for it again.
 The response still contains `accepted`, `duplicates`, `skipped` and
 `image_batches`, so existing Make mappings keep working.
 
+## The bridge returns 503 or 500
+
+A `503 Service Unavailable` with `The queue is busy. Try again.` means the
+queue database is locked, usually because a worker or another request holds
+it for a moment. Let the scenario retry. If it keeps happening, check that
+only one worker runs and that the state disk is healthy.
+
+A `500 Internal Server Error` means the request reached the receiver but
+something else failed. The receiver log has the traceback; the response does
+not include it. Check the log for the operation named in it.
+
 ## A job stays pending or ready
 
 A `pending` job is waiting for an image URL, or for the worker to retry it.

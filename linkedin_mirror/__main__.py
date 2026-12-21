@@ -1,7 +1,9 @@
 import argparse
 import hmac
 import json
+import logging
 import os
+import sqlite3
 from pathlib import Path
 from wsgiref.simple_server import make_server
 
@@ -9,6 +11,8 @@ from .model import ORGANIZATION_URN
 from .queue import Queue
 from .wordpress import WordPress
 from .worker import process_one
+
+logger = logging.getLogger(__name__)
 
 
 def required(name: str) -> str:
@@ -59,13 +63,23 @@ def build_app(queue: Queue, token: str):
             raw = environ["wsgi.input"].read(length)
             if len(raw) != length:
                 return respond("400 Bad Request", {"error": "Incomplete request"})
-            payload = json.loads(raw)
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError:
+                return respond("400 Bad Request", {"error": "Invalid JSON payload"})
             result = queue.prepare(payload) if path == "/prepare" else queue.supply_images(payload)
             return respond("200 OK", result)
-        except (ValueError, TypeError, AttributeError) as exc:
-            return respond(
-                "400 Bad Request", {"error": str(exc) if type(exc) is ValueError else "Invalid JSON payload"}
-            )
+        except ValueError as exc:
+            return respond("400 Bad Request", {"error": str(exc)})
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+                logger.warning("Queue is busy while serving %s: %s", path, exc)
+                return respond("503 Service Unavailable", {"error": "The queue is busy. Try again."})
+            logger.exception("Queue operation failed while serving %s", path)
+            return respond("500 Internal Server Error", {"error": "Internal server error"})
+        except Exception:
+            logger.exception("Unhandled error while serving %s", path)
+            return respond("500 Internal Server Error", {"error": "Internal server error"})
 
     return app
 

@@ -65,8 +65,9 @@ Each fix comes with a test that fails without it.
 - [x] A post deleted in WordPress while the importer looks for duplicates
       no longer causes a PHP error.
       [#11](https://github.com/ulfben/linkedin-wordpress-mirror/pull/11)
-- [ ] A busy queue returns "try again", and a server error is no longer
+- [x] A busy queue returns "try again", and a server error is no longer
       reported as invalid JSON.
+      [#12](https://github.com/ulfben/linkedin-wordpress-mirror/pull/12)
 - [ ] The state directory and database are private whatever the umask.
 - [ ] Fetching page titles refuses every form of internal address,
       including IPv6 transition addresses.

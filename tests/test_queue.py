@@ -475,6 +475,22 @@ class QueueTests(unittest.TestCase):
             ("400 Bad Request", {"error": "Invalid JSON payload"}),
         )
 
+    def test_bridge_returns_503_when_the_queue_is_locked(self):
+        token = "x" * 32
+        app = build_app(self.queue, token)
+        with patch.object(self.queue, "prepare", side_effect=sqlite3.OperationalError("database is locked")):
+            status, payload = bridge_call(app, token, "POST", "/prepare", batch(raw_post()))
+        self.assertEqual(status, "503 Service Unavailable")
+        self.assertIn("try again", payload["error"].lower())
+
+    def test_bridge_returns_500_for_an_unexpected_error(self):
+        token = "x" * 32
+        app = build_app(self.queue, token)
+        with patch.object(self.queue, "prepare", side_effect=RuntimeError("simulated failure")):
+            status, payload = bridge_call(app, token, "POST", "/prepare", batch(raw_post()))
+        self.assertEqual(status, "500 Internal Server Error")
+        self.assertEqual(payload, {"error": "Internal server error"})
+
     def test_queue_status_and_finish(self):
         self.assertEqual(self.counts(), {})
         self.queue.prepare(batch(raw_post(images=(IMAGE,))))
