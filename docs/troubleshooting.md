@@ -88,7 +88,8 @@ worker is running.
 The worker records a WordPress failure as `WordPressError` in the log and in
 `jobs.error`. The adapter stores the operation and the first line of WP-CLI's
 stderr; run the same operation by hand as the service user for the full
-output:
+output. The adapter reads the result only after a marker line at the end of
+WP-CLI's output, so a notice printed before it does not break the import.
 
 ```sh
 sudo -u linkedin-mirror -H /usr/local/bin/wp \
