@@ -21,6 +21,7 @@ class TestWpdb {
         }
         if ($case === 'new') { return []; }
         if ($case === 'duplicate') { return [42, 43]; }
+        if ($case === 'deleted') { return [43, 42]; }
         return [42];
     }
 }
@@ -30,6 +31,9 @@ $test_filter = null;
 $test_complete = getenv('LM_TEST_CASE') === 'existing' ? '1' : '';
 
 function get_post($id) {
+    if (getenv('LM_TEST_CASE') === 'deleted' && $id === 43) {
+        return null;
+    }
     return (object) [
         'ID' => $id,
         'post_name' => getenv('LM_TEST_CASE') === 'legacy' ? TEST_LEGACY_SLUG : 'test-a-readable-title',

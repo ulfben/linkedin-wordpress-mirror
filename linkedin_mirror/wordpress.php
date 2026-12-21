@@ -32,6 +32,10 @@ function lm_find_post($urn, $slug) {
     $ids = [];
     foreach ($candidates as $candidate) {
         $post = get_post((int) $candidate);
+        if (!$post) {
+            // It was deleted after the query found it.
+            continue;
+        }
         if ($post->post_name === $slug || get_post_meta($post->ID, '_linkedin_mirror_source', true) === $urn) {
             $ids[] = $post->ID;
             continue;
