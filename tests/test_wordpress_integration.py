@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from linkedin_mirror.model import ImageRef, Post
-from linkedin_mirror.render import render_post
+from linkedin_mirror.render import Attachment, render_post
 from linkedin_mirror.wordpress import WordPress, WordPressError
 
 WORDPRESS_PATH = os.environ.get("WORDPRESS_TEST_PATH")
@@ -114,7 +114,7 @@ class WordPressIntegrationTests(unittest.TestCase):
         return path
 
     def test_draft_media_duplicate_lookup_and_shortcode_escaping(self):
-        image = ImageRef(f"urn:li:image:Fixture{self.suffix}", "Tiny fixture")
+        image = ImageRef(f"urn:li:image:Fixture{self.suffix}", "Try [gallery] in alt text")
         post = self.make_post(
             "Try [gallery] in the post text.\n\nRead https://example.test/[gallery] for more.",
             (image,),
@@ -127,8 +127,19 @@ class WordPressIntegrationTests(unittest.TestCase):
         title, content, featured = render_post(post, [attachment], resolver=lambda url: (url, url))
         self.assertEqual(featured, attachment.id)
         self.assertIn('href="https://example.test/%5Bgallery%5D"', content)
+        self.assertIn('alt="Try &#91;gallery&#93; in alt text"', content)
         draft_id = self.adapter.create_draft(post, title, content, featured)
         self.created_posts.append(draft_id)
+
+        bracketed = Attachment(image.urn, attachment.id, "https://example.test/[gallery].png?x=1&y=2")
+        _, bracketed_content, _ = render_post(post, [bracketed])
+        bracketed_id = self.adapter.create_draft(
+            self.make_post("A bracketed media URL.", urn=f"{self.urn}1"),
+            "Bracketed media URL",
+            bracketed_content,
+            attachment.id,
+        )
+        self.created_posts.append(bracketed_id)
 
         self.assertEqual(self.field(draft_id, "post_title"), title)
         self.assertEqual(self.field(draft_id, "post_status"), "draft")
@@ -158,6 +169,9 @@ class WordPressIntegrationTests(unittest.TestCase):
         rendered = self.wp("eval", f"echo do_shortcode(get_post_field('post_content', {draft_id}));")
         self.assertNotIn(GALLERY_MARKER, rendered.stdout)
         self.assertIn("&#91;gallery&#93;", rendered.stdout)
+        bracketed_rendered = self.wp("eval", f"echo do_shortcode(get_post_field('post_content', {bracketed_id}));")
+        self.assertNotIn(GALLERY_MARKER, bracketed_rendered.stdout)
+        self.assertIn("%5Bgallery%5D.png?x=1&amp;y=2", bracketed_rendered.stdout)
 
     def test_half_written_draft_is_completed_in_place(self):
         image = ImageRef(f"urn:li:image:Repair{self.suffix}", "Tiny fixture")
