@@ -125,14 +125,18 @@ import.
 
 Run the WordPress side of the importer against a disposable WordPress in CI.
 
-- [ ] A CI job installs WordPress and MariaDB and checks drafts, media,
+- [x] A CI job installs WordPress and MariaDB and checks drafts, media,
       duplicate detection and shortcode escaping against the real functions;
       contributors can run it with Docker or skip it with a clear message.
-- [ ] A draft left half-written by an interrupted import is recognised and
+      [#34](https://github.com/ulfben/linkedin-wordpress-mirror/pull/34)
+- [x] A draft left half-written by an interrupted import is recognised and
       completed on the next run instead of being treated as finished.
-- [ ] Duplicate detection checks every content match, not just the first two.
-- [ ] Attachments are found by their stored LinkedIn metadata instead of
+      [#35](https://github.com/ulfben/linkedin-wordpress-mirror/pull/35)
+- [x] Duplicate detection checks every content match, not just the first two.
+      [#36](https://github.com/ulfben/linkedin-wordpress-mirror/pull/36)
+- [x] Attachments are found by their stored LinkedIn metadata instead of
       their editable title.
+      [#37](https://github.com/ulfben/linkedin-wordpress-mirror/pull/37)
 
 ## 7. Maintainability, development tools and hardening
 
