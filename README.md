@@ -99,6 +99,16 @@ python make/build_blueprints.py
 
 Early days, but already in production on our own server, working its way through several years of LinkedIn posts. It's working rather well.
 
+## How this project uses AI
+
+I use AI tools to build and maintain this project, and I want to be open about which ones and for what. I design it, review every change and decide what gets merged.
+
+- **ChatGPT** helped me write the original implementation.
+- **deepseek-v4.1-flash**, running through the Codex CLI, reviewed the repository and writes changes from the [roadmap](docs/roadmap.md).
+- **Claude**, through Claude Code, writes the task briefs for those changes and checks each pull request before I review it.
+
+Commits and pull requests name the model that wrote them.
+
 ## Related projects
 
 [wp-static-archive](https://github.com/ulfben/wp-static-archive) - a tool for turning WordPress sites into self-contained static websites. Another project born out of wanting to preserve our institutional history without depending on the software or platforms it was originally published on.
