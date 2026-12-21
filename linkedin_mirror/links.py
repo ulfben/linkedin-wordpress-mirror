@@ -12,6 +12,24 @@ from .page_titles import PageHeadline, fetch_html
 from .text import URL_PATTERN, html_inline, html_text
 
 TRACKING = re.compile(r"^(?:utm_.*|fbclid|gclid|dclid|msclkid|mc_cid|mc_eid)$", re.IGNORECASE)
+SITE_TITLE_SEPARATOR = re.compile(r"\s+[-\u2013\u2014|]\s+")
+TITLE_TRAILING_PUNCTUATION = " .!?:;,\u2026"
+ERROR_PAGE_TITLES = frozenset(
+    {
+        "error",
+        "an error has occurred",
+        "not found",
+        "page not found",
+        "404",
+        "403",
+        "forbidden",
+        "access denied",
+        "sign in",
+        "log in",
+        "just a moment",
+        "attention required",
+    }
+)
 LINK_TIMEOUT = 5.0
 POST_LINK_BUDGET = 30.0
 LINK_BUDGET_MESSAGE = "Link resolution reached its 30 second budget; remaining links keep their shortened URLs"
@@ -106,6 +124,13 @@ def resolve_url(value: str, fetch=redirect_response, deadline: float | None = No
     return value
 
 
+def is_error_page_title(title: str) -> bool:
+    """Whether a page title looks like an error or access gate rather than content."""
+    normalized = " ".join(title.split())
+    headline = SITE_TITLE_SEPARATOR.split(normalized, maxsplit=1)[0]
+    return headline.rstrip(TITLE_TRAILING_PUNCTUATION).casefold() in ERROR_PAGE_TITLES
+
+
 def resolve_link(
     value: str, fetch=redirect_response, page_fetch=fetch_html, deadline: float | None = None
 ) -> tuple[str, str]:
@@ -130,7 +155,10 @@ def resolve_link(
             page = PageHeadline()
             page.feed(body)
             destination = clean_url(current)
-            return destination, page.headline() or destination
+            headline = page.headline()
+            if is_error_page_title(headline):
+                headline = ""
+            return destination, headline or destination
     except (ValueError, HTTPException, OSError, AssertionError):
         pass
     return destination, destination

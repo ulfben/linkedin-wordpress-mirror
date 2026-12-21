@@ -196,6 +196,38 @@ class TransformTests(unittest.TestCase):
         )
         self.assertEqual(resolve_link(short, fetch=lambda *_: (None, "")), (short, short))
 
+    def test_error_page_titles_use_the_destination_as_the_link_label(self):
+        short = "https://lnkd.in/test"
+        target = "https://example.test/article"
+
+        for title in ("An error has occurred - Uppsala University", "Page not found | Example", "Just a moment..."):
+            with self.subTest(title=title):
+                html = f"<title>{title}</title>"
+                self.assertEqual(
+                    resolve_link(short, fetch=lambda *_: (target, ""), page_fetch=lambda *_, body=html: (None, body)),
+                    (target, target),
+                )
+
+    def test_article_titles_that_mention_errors_keep_their_title(self):
+        short = "https://lnkd.in/test"
+        target = "https://example.test/article"
+        html = "<title>Error Handling in Unity</title>"
+
+        self.assertEqual(
+            resolve_link(short, fetch=lambda *_: (target, ""), page_fetch=lambda *_: (None, html)),
+            (target, "Error Handling in Unity"),
+        )
+
+    def test_ordinary_page_titles_still_become_link_labels(self):
+        short = "https://lnkd.in/test"
+        target = "https://example.test/article"
+        html = "<title>Game Development at Uppsala University</title>"
+
+        self.assertEqual(
+            resolve_link(short, fetch=lambda *_: (target, ""), page_fetch=lambda *_: (None, html)),
+            (target, "Game Development at Uppsala University"),
+        )
+
     def test_link_resolution_has_a_per_link_limit_and_a_post_budget(self):
         clock = [0.0]
         deadlines = []
