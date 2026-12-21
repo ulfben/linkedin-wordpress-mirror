@@ -64,9 +64,9 @@ URN, post metadata, image download URLs, WordPress IDs and any stored error
 class. Imported jobs discard their payload and image rows and clear signed
 download URLs, but the queue still records which posts were imported.
 
-The code creates the state directory if it is missing, but it does not set
-the directory or database permissions. Create them yourself and check them
-after changing the service or its umask.
+The queue creates the state directory with mode `700` and `queue.sqlite3`
+with mode `600`, whatever the umask. Check both after changing the service
+user or moving the directory.
 
 The service user needs to read the WordPress installation, run WP-CLI and
 write `wp-content/uploads`. Give it only the access WordPress needs; do not

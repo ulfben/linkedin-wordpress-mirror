@@ -44,8 +44,10 @@ class Queue:
     def __init__(self, path: Path, organization: str):
         self.path = path
         self.organization = organization
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.parent.chmod(0o700)
         with self.connect() as db:
+            path.chmod(0o600)
             db.executescript(SCHEMA)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
             jobs_sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()[0]
