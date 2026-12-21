@@ -46,16 +46,17 @@ function get_post($id) {
     }
     return (object) [
         'ID' => $id,
-        'post_name' => in_array(getenv('LM_TEST_CASE'), ['legacy', 'slug'], true)
+        'post_name' => in_array(getenv('LM_TEST_CASE'), ['legacy', 'slug', 'published_legacy'], true)
             ? TEST_LEGACY_SLUG : 'test-a-readable-title',
     ];
 }
 function get_post_field($field, $id) { return get_post($id)->$field; }
-function get_post_status($id) { return 'draft'; }
+function get_post_status($id) { return getenv('LM_TEST_CASE') === 'published_legacy' ? 'publish' : 'draft'; }
 function get_post_meta($id, $key, $single) {
     global $test_complete;
     if ($key === '_linkedin_mirror_source') {
-        return in_array(getenv('LM_TEST_CASE'), ['slug', 'content', 'content_duplicate'], true) ? '' : TEST_SOURCE;
+        return in_array(getenv('LM_TEST_CASE'), ['slug', 'content', 'content_duplicate', 'published_legacy'], true)
+            ? '' : TEST_SOURCE;
     }
     return $test_complete;
 }

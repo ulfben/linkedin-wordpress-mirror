@@ -80,8 +80,8 @@ class WordPressIntegrationTests(unittest.TestCase):
         for post_id in reversed(self.created_posts):
             self.wp("post", "delete", str(post_id), "--force", check=False)
 
-    def make_post(self, commentary, images=()):
-        return Post(self.urn, commentary, datetime(2022, 11, 27, 11, 20, 30, tzinfo=UTC), tuple(images))
+    def make_post(self, commentary, images=(), urn=None):
+        return Post(urn or self.urn, commentary, datetime(2022, 11, 27, 11, 20, 30, tzinfo=UTC), tuple(images))
 
     def create_post(self, content, *, status="draft", title="Integration post"):
         result = self.wp(
@@ -158,3 +158,40 @@ class WordPressIntegrationTests(unittest.TestCase):
         rendered = self.wp("eval", f"echo do_shortcode(get_post_field('post_content', {draft_id}));")
         self.assertNotIn(GALLERY_MARKER, rendered.stdout)
         self.assertIn("&#91;gallery&#93;", rendered.stdout)
+
+    def test_half_written_draft_is_completed_in_place(self):
+        image = ImageRef(f"urn:li:image:Repair{self.suffix}", "Tiny fixture")
+        post = self.make_post("A half-written import.", (image,))
+        title, content, _ = render_post(self.make_post("A half-written import."), [])
+        draft_id = self.create_post(content, title="Half-written import")
+
+        self.assertEqual(
+            self.adapter.call("find_post", urn=post.urn, slug=post.slug),
+            {"id": draft_id, "complete": False},
+        )
+        self.assertIsNone(self.adapter.find_post(post))
+
+        attachment = self.adapter.import_image(post, image, 1, self.fixture_copy(), "png")
+        self.created_posts.append(attachment.id)
+        title, content, featured = render_post(post, [attachment], resolver=lambda url: (url, url))
+        repaired_id = self.adapter.create_draft(post, title, content, featured)
+
+        self.assertEqual(repaired_id, draft_id)
+        self.assertEqual(self.field(repaired_id, "post_title"), title)
+        self.assertEqual(self.term_ids(repaired_id, "category"), {self.category})
+        self.assertEqual(self.term_ids(repaired_id, "post_tag"), {self.tag})
+        self.assertEqual(int(self.wp("post", "meta", "get", str(repaired_id), "_thumbnail_id").stdout), attachment.id)
+        self.assertEqual(
+            self.wp("post", "meta", "get", str(repaired_id), "_linkedin_mirror_source").stdout.strip(), post.urn
+        )
+        self.assertEqual(
+            self.wp("post", "meta", "get", str(repaired_id), "_linkedin_mirror_complete").stdout.strip(), "1"
+        )
+
+        legacy = self.make_post("Published legacy import.", urn=f"{self.urn}1")
+        _, legacy_content, _ = render_post(legacy, [])
+        legacy_id = self.create_post(legacy_content, status="publish", title="Published legacy import")
+        self.assertEqual(
+            self.adapter.call("find_post", urn=legacy.urn, slug=legacy.slug),
+            {"id": legacy_id, "complete": True},
+        )
