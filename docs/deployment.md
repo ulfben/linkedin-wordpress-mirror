@@ -73,20 +73,137 @@ wp --path=/var/www/example/public_html plugin activate linkedin-mirror-dates
 
 The plugin preserves dates on imports pending review too. If you want to use a different historical date, save that date on the draft before publishing. Other posts and subsequent edits to published imports retain normal WordPress behavior.
 
-## 3. Configure the Make bridge
+## 3. Configure Make and LinkedIn
 
-Import `make/acquisition.blueprint.json` into a separate scenario. Select the same LinkedIn connection on the watch module and both batch API modules. Choose your organization, and set the poll limit, initially one for a single-post test. The built-in API version in the template must be supported by your LinkedIn connection; review it periodically.
+Make performs the authenticated LinkedIn API calls. The receiver and worker
+never call LinkedIn themselves. This section takes you from a Make account to
+a first imported draft.
 
-In both HTTP modules, replace `https://example.invalid/linkedin-mirror` with your actual TLS endpoint and replace the `REPLACE_WITH_MIRROR_TOKEN` placeholder with the private token. Do not share or commit your configured blueprint. Verify the HTTP mappings in Make and keep both scenarios unscheduled during testing.
+### What you need
 
-The acquisition scenario performs the following operations:
+- A Make account.
+- A LinkedIn account that administers the organisation page whose posts you
+  want to mirror.
+- LinkedIn API access for that page. LinkedIn documents the products,
+  permissions and approval process under the [Community Management
+  API](https://developers.linkedin.com/products/community-management-api).
+  You need a connection that can read the page's posts and images. Make asks
+  for the permissions when you create the connection.
+- The receiver from section 2, reachable over HTTPS, and the bridge token
+  from its environment file.
+- The organisation URN, in the form `urn:li:organization:<number>`.
 
-1. Watches up to 20 posts and aggregates their URNs.
-2. Uses `GET /rest/posts?ids=List(...)` through the LinkedIn connection. It supplies the requested URNs and batch result to `/prepare` so missing or partially failed lookups will be reported instead of silently dropped.
-3. `/prepare` validates organization, visibility, content and source IDs, queues original posts and returns batches of missing image URNs. Text-only jobs immediately become ready.
-4. Make retrieves signed URLs through the LinkedIn Images API in batches and supplies results to `/images`. Jobs become ready when all images have valid URLs. The Python worker downloads the actual media and creates the draft.
+Make's own documentation covers the connection and the blueprint import:
+[the LinkedIn app in Make](https://www.make.com/en/help/apps/marketing/linkedin)
+and [importing
+blueprints](https://www.make.com/en/help/scenarios/blueprints). The screens
+and permission prompts belong to Make and LinkedIn and can change, so follow
+their pages for the exact clicks. The steps below say what each part must end
+up with.
 
-Import `make/recovery.blueprint.json` for an independent recovery run. It calls `/prepare` with an empty post result and fetches fresh download URLs for every pending job that needs them, including jobs from an earlier failed execution. Set its linked account, endpoint, API version and token in the same way. It can run independently even if there are no new LinkedIn posts.
+### Create the connection and find the URN
+
+1. In Make, create a LinkedIn connection for the LinkedIn account and
+   organisation page. Authorise the page when Make asks. The connection must
+   be able to read the page's posts and images through the blueprint's
+   LinkedIn modules.
+2. Find the organisation URN. When you configure the `Watch organization
+   posts` module in the next step, select your organisation and copy the
+   `urn:li:organization:<number>` value the module uses. If you obtain the
+   URN from LinkedIn's organisation API instead, the value is the same. Put
+   it in `LINKEDIN_ORGANIZATION_URN` in `/etc/linkedin-mirror/environment`
+   and keep the same value in the watch module.
+
+### Import and configure the acquisition scenario
+
+1. In Make, create a scenario and import `make/acquisition.blueprint.json`
+   using Make's blueprint import. Leave it unscheduled.
+2. Reconnect every LinkedIn module in the scenario to the connection from the
+   previous step:
+   - `Watch organization posts`
+   - `Get full posts`
+   - `Get image download URLs`
+3. In `Watch organization posts`, select your organisation and set the limit
+   to `1` for the first test. The blueprint ships with a limit of 20.
+4. Leave the LinkedIn API version `202605` in `Get full posts` and `Get image
+   download URLs` unless your connection does not support it. If it does not,
+   choose a version it does support, and review the version periodically.
+5. In the two HTTP modules, replace the placeholders:
+   - `Queue posts and find missing images` and `Supply image download URLs`
+     both contain `https://example.invalid/linkedin-mirror`. Replace it with
+     your public base URL, for example
+     `https://example.org/linkedin-mirror`.
+   - Both modules contain `REPLACE_WITH_MIRROR_TOKEN` in the `Authorization`
+     header. Replace it with the token from the environment file.
+
+   The modules add `/prepare` and `/images` themselves. Enter the base path
+   only.
+6. Keep the JSON bodies and response mappings as they are. The image feeder
+   reads `image_batches` from the `/prepare` response, which Make exposes as
+   `data`.
+7. Do not commit, screenshot or share the configured blueprint. It contains
+   the bridge token.
+
+The scenario watches up to 20 posts, collects their URNs, asks LinkedIn for
+the full posts, sends them to `/prepare`, and then supplies download URLs for
+any missing images to `/images`. The Python worker downloads the media and
+creates the draft.
+
+### Import and configure the recovery scenario
+
+The recovery scenario refreshes expired image download URLs and returns
+interrupted jobs to the queue. It works with no new posts.
+
+1. Create another scenario and import `make/recovery.blueprint.json`. Leave it
+   unscheduled.
+2. Reconnect its `Get image download URLs` module to the same LinkedIn
+   connection.
+3. In `Find pending image downloads` and `Supply image download URLs`, replace
+   the same URL and token placeholders as in the acquisition scenario.
+4. Leave the LinkedIn API version as it is, or change it to a version your
+   connection supports.
+
+### Run the first test
+
+1. Make sure the receiver is running and the worker timer is enabled (section
+   2). Keep both Make scenarios unscheduled.
+2. Run the acquisition scenario once with the watch limit set to `1`.
+3. Open the output of `Queue posts and find missing images`. The response
+   contains `accepted`, `duplicates`, `skipped` and `image_batches`. For the
+   first post, `accepted` should be `1` and `duplicates` should be `0`. A
+   text-only post gives an empty `image_batches`; a post with images gives one
+   or more batches.
+4. Check the queue:
+
+   ```sh
+   curl --fail --silent --show-error \
+     -H "Authorization: Bearer $MIRROR_TOKEN" \
+     https://example.org/linkedin-mirror/status
+   ```
+
+   The response counts jobs by state. A post with images stays `pending`
+   until `/images` has supplied URLs, then becomes `ready`. The worker changes
+   it to `imported` after creating the draft. `python -m linkedin_mirror
+   status` prints the same counts locally.
+5. Open the draft in WordPress. Check its title, publication date, text,
+   links, image order and featured image against the original post.
+
+If the first run fails, see [Troubleshooting](troubleshooting.md) before
+changing the scenario.
+
+### Schedule both scenarios
+
+When the first test passes, schedule the acquisition scenario to run nightly.
+Each run asks for up to 20 posts, and successive nightly runs work further
+back through the page's history, so an existing back catalogue fills in over
+time. Posts already queued or imported are not created again.
+
+Schedule the recovery scenario separately, for example once an hour, so
+pending jobs get fresh download URLs before they expire. It also runs safely
+when there are no new posts.
+
+Make credit use depends on the number of posts and image batches. Measure a
+real run before relying on a free-plan budget.
 
 ## 4. Validate before scheduling
 
