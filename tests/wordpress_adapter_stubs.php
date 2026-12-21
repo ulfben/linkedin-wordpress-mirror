@@ -17,6 +17,10 @@ class TestWpdb {
     public function get_col($query) {
         $case = getenv('LM_TEST_CASE');
         if (strpos($query, "post_type='attachment'") !== false) {
+            if (strpos($query, '_linkedin_mirror_image_source') === false
+                || strpos($query, '_linkedin_mirror_post_source') === false) {
+                throw new RuntimeException('Attachment lookup must join both LinkedIn identity keys.');
+            }
             return in_array($case, ['find_image', 'import_reuse'], true) ? [77] : [];
         }
         if (strpos($query, 'post_content LIKE') !== false) {

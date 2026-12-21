@@ -227,3 +227,25 @@ class WordPressIntegrationTests(unittest.TestCase):
         with self.assertRaises(WordPressError) as caught:
             self.adapter.call("find_post", urn=first.urn, slug=first.slug)
         self.assertIn("Multiple WordPress posts match this LinkedIn source", str(caught.exception))
+
+    def test_find_image_uses_metadata_not_title(self):
+        post = self.make_post("An image renamed after import.")
+        image = ImageRef(f"urn:li:image:Renamed{self.suffix}", "Tiny fixture")
+        attachment = self.adapter.import_image(post, image, 1, self.fixture_copy(), "png")
+        self.created_posts.append(attachment.id)
+
+        self.wp("post", "update", str(attachment.id), "--post_title=A different readable name")
+        self.assertEqual(self.field(attachment.id, "post_title"), "A different readable name")
+
+        found = self.adapter.find_image(post, image, 1)
+        self.assertEqual(found.id, attachment.id)
+        self.assertEqual(self.adapter.import_image(post, image, 1, self.fixture_copy(), "png").id, attachment.id)
+        count = self.wp(
+            "post",
+            "list",
+            "--post_type=attachment",
+            "--meta_key=_linkedin_mirror_image_source",
+            f"--meta_value={image.urn}",
+            "--format=count",
+        ).stdout.strip()
+        self.assertEqual(count, "1")
