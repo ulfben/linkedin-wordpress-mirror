@@ -86,7 +86,8 @@ Simplify the code without changing what it does; the tests from steps 2 and
       [#17](https://github.com/ulfben/linkedin-wordpress-mirror/pull/17)
 - [x] One shared helper for requests that follow redirects by hand.
       [#18](https://github.com/ulfben/linkedin-wordpress-mirror/pull/18)
-- [ ] Separate validating a batch from saving it in the queue.
+- [x] Separate validating a batch from saving it in the queue.
+      [#19](https://github.com/ulfben/linkedin-wordpress-mirror/pull/19)
 - [ ] Split the worker's import into steps with narrow error handling.
 - [ ] Look up existing WordPress posts by their source first, and search
       post content only as a fallback.
