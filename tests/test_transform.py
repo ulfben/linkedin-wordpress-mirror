@@ -204,9 +204,21 @@ class TransformTests(unittest.TestCase):
         self.assertEqual(resolve_link(short, fetch=lambda *_: (None, "")), (short, short))
 
     def test_page_fetch_refuses_non_public_addresses(self):
-        for address in ("127.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "::ffff:10.0.0.1", "224.0.0.1"):
+        for address in (
+            "127.0.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "::1",
+            "::ffff:10.0.0.1",
+            "224.0.0.1",
+            "2002:808:808::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "64:ff9b::808:808",
+            "64:ff9b:1::808:808",
+        ):
             self.assertFalse(public_address(address))
         self.assertTrue(public_address("8.8.8.8"))
+        self.assertTrue(public_address("2606:4700:4700::1111"))
         with (
             patch("linkedin_mirror.page_titles.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("127.0.0.1", 443))]),
             patch("linkedin_mirror.page_titles.socket.socket") as connect,
