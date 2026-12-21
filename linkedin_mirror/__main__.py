@@ -100,7 +100,9 @@ def run_worker(queue):
 
 def main():
     parser = argparse.ArgumentParser(description="LinkedIn to WordPress mirror")
-    parser.add_argument("command", choices=("serve", "work", "status"))
+    parser.add_argument("command", choices=("serve", "work", "status", "retry"))
+    parser.add_argument("urn", nargs="?", help="LinkedIn post URN for retry")
+    parser.add_argument("--all", action="store_true", dest="all_jobs", help="Retry every failed job")
     parser.add_argument("--port", type=int, default=8765, help="Development server port")
     args = parser.parse_args()
     if args.command == "serve":
@@ -108,6 +110,14 @@ def main():
             server.serve_forever()
     elif args.command == "work":
         run_worker(configured_queue())
+    elif args.command == "retry":
+        if bool(args.urn) == args.all_jobs:
+            parser.error("give one job URN or --all")
+        try:
+            count = configured_queue().retry(args.urn, all=args.all_jobs)
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(f"Retried {count} job(s)")
     else:
         print(json.dumps(configured_queue().status(), indent=2))
 

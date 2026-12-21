@@ -362,9 +362,11 @@ ones. It works with no new posts.
      https://example.org/linkedin-mirror/status
    ```
 
-   The response counts jobs by state. A post with images stays `pending`
-   until `/images` has supplied URLs, then becomes `ready`. The worker changes
-   it to `imported` after creating the draft.
+   The response counts jobs by state under `counts`. A post with images stays
+   `pending` until `/images` has supplied URLs, then becomes `ready`. The
+   worker changes it to `imported` after creating the draft. A job that keeps
+   failing becomes `failed` and appears with its error under `failed`; retry
+   it with `linkedin-wordpress-mirror retry <urn>` after fixing the cause.
    `python -m linkedin_mirror status` prints the same counts locally when the
    environment variables are set.
 5. Open the draft in WordPress. Check its title, publication date, text,

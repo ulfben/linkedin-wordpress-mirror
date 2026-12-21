@@ -8,11 +8,17 @@ from urllib.parse import quote
 from .media import valid_download_url
 from .model import IMAGE_URN, parse_post
 
+SCHEMA_VERSION = 2
+MAX_ATTEMPTS = 5
+RETRY_BASE = 60
+RETRY_CAP = 3600
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported')),
-    wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0
+    state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed')),
+    wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS images (
     post_urn TEXT NOT NULL REFERENCES jobs(urn) ON DELETE CASCADE,
@@ -23,6 +29,15 @@ CREATE TABLE IF NOT EXISTS images (
 CREATE INDEX IF NOT EXISTS images_urn ON images(urn);
 """
 
+JOBS_V2 = """
+CREATE TABLE jobs_v2 (
+    urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed')),
+    wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0
+);
+"""
+
 
 class Queue:
     def __init__(self, path: Path, organization: str):
@@ -31,6 +46,18 @@ class Queue:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.executescript(SCHEMA)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            if "attempts" not in columns:
+                db.execute("PRAGMA foreign_keys=OFF")
+                db.executescript(JOBS_V2)
+                db.execute("""
+                    INSERT INTO jobs_v2 (urn,payload,published_ms,state,wp_id,error,retry_at,attempts)
+                    SELECT urn,payload,published_ms,state,wp_id,error,retry_at,0 FROM jobs
+                """)
+                db.execute("DROP TABLE jobs")
+                db.execute("ALTER TABLE jobs_v2 RENAME TO jobs")
+                db.execute("PRAGMA foreign_keys=ON")
+            db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     @contextmanager
     def connect(self):
@@ -254,16 +281,47 @@ class Queue:
             )
             db.execute("DELETE FROM images WHERE post_urn=?", (urn,))
 
-    def fail(self, urn: str, error: str, image_position: int | None = None):
+    def fail(self, urn: str, error: str, image_position: int | None = None, *, final: bool = False):
+        now = int(time.time())
         with self.connect() as db:
             if image_position is not None:
                 db.execute(
                     "UPDATE images SET url=NULL, expires=NULL WHERE post_urn=? AND position=?", (urn, image_position)
                 )
+            row = db.execute("SELECT attempts FROM jobs WHERE urn=?", (urn,)).fetchone()
+            if row is None:
+                return
+            attempts = row["attempts"] + 1
+            if final or attempts >= MAX_ATTEMPTS:
+                state, retry_at = "failed", 0
+            else:
+                state, retry_at = "pending", now + min(RETRY_BASE * 2 ** (attempts - 1), RETRY_CAP)
             db.execute(
-                "UPDATE jobs SET state='pending', error=?, retry_at=? WHERE urn=?", (error, int(time.time()) + 60, urn)
+                "UPDATE jobs SET state=?, attempts=?, error=?, retry_at=? WHERE urn=?",
+                (state, attempts, error, retry_at, urn),
             )
-            self._refresh(db, int(time.time()))
+            self._refresh(db, now)
+
+    def retry(self, urn: str | None = None, all: bool = False) -> int:
+        if urn is None and not all:
+            raise ValueError("Choose a job URN or --all")
+        now = int(time.time())
+        with self.connect() as db:
+            if all:
+                rows = db.execute("SELECT urn FROM jobs WHERE state='failed' ORDER BY urn").fetchall()
+            else:
+                rows = db.execute("SELECT urn FROM jobs WHERE urn=? AND state='failed'", (urn,)).fetchall()
+            urns = [row["urn"] for row in rows]
+            if not urns:
+                if all:
+                    return 0
+                raise ValueError(f"No failed job with URN {urn}")
+            db.executemany(
+                "UPDATE jobs SET state='pending', attempts=0, error=NULL, retry_at=0 WHERE urn=?",
+                [(item,) for item in urns],
+            )
+            self._refresh(db, now)
+            return len(urns)
 
     def recover(self):
         """Only call at worker startup after obtaining the exclusive worker lock."""
@@ -273,4 +331,11 @@ class Queue:
 
     def status(self) -> dict:
         with self.connect() as db:
-            return dict(db.execute("SELECT state, COUNT(*) FROM jobs GROUP BY state").fetchall())
+            counts = dict(db.execute("SELECT state, COUNT(*) FROM jobs GROUP BY state").fetchall())
+            failed = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT urn, attempts, error FROM jobs WHERE state='failed' ORDER BY urn"
+                ).fetchall()
+            ]
+            return {"counts": counts, "failed": failed}
