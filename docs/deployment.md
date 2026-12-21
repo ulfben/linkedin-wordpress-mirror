@@ -249,42 +249,6 @@ wp --path=/var/www/example/public_html plugin activate linkedin-mirror-dates
 
 The plugin preserves dates on imports pending review too. If you want to use a different historical date, save that date on the draft before publishing. Other posts and subsequent edits to published imports retain normal WordPress behavior.
 
-### Uninstall
-
-1. Stop and disable the receiver and the timer:
-
-   ```sh
-   sudo systemctl disable --now linkedin-mirror-worker.timer
-   sudo systemctl stop linkedin-mirror-receiver.service
-   sudo rm /etc/systemd/system/linkedin-mirror-receiver.service \
-     /etc/systemd/system/linkedin-mirror-worker.service \
-     /etc/systemd/system/linkedin-mirror-worker.timer
-   sudo systemctl daemon-reload
-   ```
-
-2. Deactivate the dates plugin if it is installed:
-
-   ```sh
-   wp --path=/var/www/example/public_html plugin deactivate linkedin-mirror-dates
-   ```
-
-3. Decide what to keep. The imported drafts and media are ordinary WordPress
-   content and are not removed by the importer. The state directory holds the
-   queue history; deleting it makes the importer forget which posts and
-   attachments it has already created. The environment file holds the bridge
-   token.
-
-4. Remove the files and the service user when you no longer need them:
-
-   ```sh
-   sudo rm -r /opt/linkedin-mirror /var/lib/linkedin-mirror \
-     /etc/linkedin-mirror
-   sudo userdel linkedin-mirror
-   ```
-
-5. Delete or disable the Make scenarios and the LinkedIn app or connection if
-   they are no longer used.
-
 ## 3. Configure Make and LinkedIn
 
 Make performs the authenticated LinkedIn API calls. The receiver and worker
@@ -404,9 +368,17 @@ ones. It works with no new posts.
 If the first run fails, see [Troubleshooting](troubleshooting.md) before
 changing the scenario.
 
-### Schedule both scenarios
+## 4. Validate before scheduling
 
-When the first test passes, schedule the acquisition scenario to run nightly.
+- Confirm Make can perform batch post and image requests using its existing LinkedIn connection. Inspect its actual body mappings and check the receiver's response counts.
+- Run one text-only post, one single-image post, one multi-image post, and one reshare. Repeat an already imported post and inspect the server queue and WordPress. Confirm actual creation date, category, tag, body, mention links, ordered full-size linked images and featured image. If earlier test drafts use the same source, the importer recognizes the existing source and avoids an extra draft; resolve test records deliberately before backfilling.
+- Confirm WordPress can reopen and validate each block, and verify recovery from a WordPress or image download error without a duplicate attachment or post. Queue a multi-image post, stop before the worker imports it, supply the image URLs with the recovery scenario, and check that the worker creates one draft in the correct image order. Replaying the acquisition should leave the draft and attachments unchanged. The importer recognizes objects by deterministic source metadata, slug or a matching attribution at the end of the text, but a crash inside WordPress itself could still leave an unreferenced file on disk.
+- Measure real Make credit consumption across a five- or twenty-post batch before assuming the free-plan budget.
+- Resolve the LinkedIn data-retention requirements before enabling the permanent archive.
+
+## 5. Schedule both scenarios
+
+When the checks in section 4 pass, schedule the acquisition scenario to run nightly.
 Each run asks for up to 20 posts, and successive nightly runs work further
 back through the page's history, so an existing back catalogue fills in over
 time. Posts already queued or imported are not created again.
@@ -418,10 +390,38 @@ when there are no new posts.
 Make credit use depends on the number of posts and image batches. Measure a
 real run before relying on a free-plan budget.
 
-## 4. Validate before scheduling
+## 6. Uninstall
 
-- Confirm Make can perform batch post and image requests using its existing LinkedIn connection. Inspect its actual body mappings and check the receiver's response counts.
-- Run one text-only post, one single-image post, one multi-image post, and one reshare. Repeat an already imported post and inspect the server queue and WordPress. Confirm actual creation date, category, tag, body, mention links, ordered full-size linked images and featured image. If earlier test drafts use the same source, the importer recognizes the existing source and avoids an extra draft; resolve test records deliberately before backfilling.
-- Confirm WordPress can reopen and validate each block, and verify recovery from a WordPress or image download error without a duplicate attachment or post. Queue a multi-image post, stop before the worker imports it, supply the image URLs with the recovery scenario, and check that the worker creates one draft in the correct image order. Replaying the acquisition should leave the draft and attachments unchanged. The importer recognizes objects by deterministic source metadata, slug or a matching attribution at the end of the text, but a crash inside WordPress itself could still leave an unreferenced file on disk.
-- Measure real Make credit consumption across a five- or twenty-post batch before assuming the free-plan budget.
-- Resolve the LinkedIn data-retention requirements before enabling the permanent archive.
+1. Stop and disable the receiver and the timer:
+
+   ```sh
+   sudo systemctl disable --now linkedin-mirror-worker.timer
+   sudo systemctl stop linkedin-mirror-receiver.service
+   sudo rm /etc/systemd/system/linkedin-mirror-receiver.service \
+     /etc/systemd/system/linkedin-mirror-worker.service \
+     /etc/systemd/system/linkedin-mirror-worker.timer
+   sudo systemctl daemon-reload
+   ```
+
+2. Deactivate the dates plugin if it is installed:
+
+   ```sh
+   wp --path=/var/www/example/public_html plugin deactivate linkedin-mirror-dates
+   ```
+
+3. Decide what to keep. The imported drafts and media are ordinary WordPress
+   content and are not removed by the importer. The state directory holds the
+   queue history; deleting it makes the importer forget which posts and
+   attachments it has already created. The environment file holds the bridge
+   token.
+
+4. Remove the files and the service user when you no longer need them:
+
+   ```sh
+   sudo rm -r /opt/linkedin-mirror /var/lib/linkedin-mirror \
+     /etc/linkedin-mirror
+   sudo userdel linkedin-mirror
+   ```
+
+5. Delete or disable the Make scenarios and the LinkedIn app or connection if
+   they are no longer used.

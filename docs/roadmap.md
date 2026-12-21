@@ -32,11 +32,13 @@ request.
       pass them.
 - [ ] CI on Python 3.11, 3.12 and 3.13, actions pinned to commits, and
       Dependabot for the actions.
-- [ ] Package metadata (licence, links, classifiers) and development
-      dependencies.
+- [ ] Package metadata (licence, links, classifiers), development
+      dependencies, and ignore rules for the tools' caches.
 - [ ] Tests for code that has none yet: image downloads, page titles, the
       worker, the HTTP bridge, the queue status and the WordPress adapter's
-      media import.
+      media import and duplicate detection.
+- [ ] Test modules that can also be run one at a time, not only through
+      discovery.
 - [ ] A contributing guide with the local checks.
 
 ## 3. Reliability and safety fixes
@@ -51,9 +53,15 @@ Each fix comes with a test that fails without it.
       pending without explanation.
 - [ ] Square brackets in post text can't become WordPress shortcodes.
 - [ ] WP-CLI errors reach the log, and stray output can't break the import.
-- [ ] Smaller hardening: a busy queue returns "try again", the state
-      directory and database are private, and fetching page titles refuses
-      every form of internal address.
+- [ ] A post deleted in WordPress while the importer looks for duplicates
+      no longer causes a PHP error.
+- [ ] A busy queue returns "try again", and a server error is no longer
+      reported as invalid JSON.
+- [ ] The state directory and database are private whatever the umask.
+- [ ] Fetching page titles refuses every form of internal address,
+      including IPv6 transition addresses.
+- [ ] Each shortened link gets its own time limit, so a post with many links
+      doesn't lose the titles of the last ones.
 
 ## 4. Code structure
 
@@ -66,3 +74,14 @@ Simplify the code without changing what it does; the tests from steps 2 and
 - [ ] Split the worker's import into steps with narrow error handling.
 - [ ] Look up existing WordPress posts by their source first, and search
       post content only as a fallback.
+- [ ] Move the dates plugin out of the Python package into a folder of its
+      own, and make `make/` an explicit package.
+
+## 5. Under consideration
+
+Not planned yet; each needs a decision first.
+
+- [ ] Update an imported draft when its LinkedIn post is edited. Today the
+      first import is kept.
+- [ ] Import a post without an image that is permanently unavailable,
+      behind a setting, instead of holding the post back.
