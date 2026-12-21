@@ -10,7 +10,7 @@ from urllib.parse import quote
 from .media import valid_download_url
 from .model import IMAGE_URN, Post, parse_post
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_ATTEMPTS = 5
 RETRY_BASE = 60
 RETRY_CAP = 3600
@@ -193,6 +193,14 @@ CREATE TABLE IF NOT EXISTS images (
     PRIMARY KEY (post_urn, position)
 );
 CREATE INDEX IF NOT EXISTS images_urn ON images(urn);
+CREATE TABLE IF NOT EXISTS seen_posts (
+    urn TEXT PRIMARY KEY,
+    outcome TEXT NOT NULL CHECK (outcome IN ('rejected','skipped')),
+    reason TEXT NOT NULL,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    seen INTEGER NOT NULL DEFAULT 1
+);
 """
 
 JOBS_V3 = """
@@ -270,6 +278,7 @@ class Queue:
     def prepare(self, response: dict) -> dict:
         batch = parse_batch(response, self.organization)
         now = int(time.time())
+        not_found = set(batch.not_found)
         inserted = 0
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -289,6 +298,20 @@ class Queue:
                         "INSERT INTO images (post_urn,position,urn) VALUES (?,?,?)",
                         [(post.urn, i, image.urn) for i, image in enumerate(post.images, 1)],
                     )
+                    db.execute("DELETE FROM seen_posts WHERE urn=?", (post.urn,))
+            for rejection in batch.rejected:
+                if rejection["id"] in not_found:
+                    continue
+                db.execute(
+                    """
+                    INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen)
+                    VALUES (?,?,?,?,?,1)
+                    ON CONFLICT(urn) DO UPDATE SET
+                        outcome=excluded.outcome, reason=excluded.reason,
+                        last_seen=excluded.last_seen, seen=seen+1
+                    """,
+                    (rejection["id"], "rejected", rejection["reason"], now, now),
+                )
             self._refresh(db, now)
             missing = db.execute("""
                 SELECT DISTINCT images.urn FROM images JOIN jobs ON jobs.urn=images.post_urn
@@ -453,4 +476,10 @@ class Queue:
                     "SELECT urn, attempts, error FROM jobs WHERE state='blocked' ORDER BY urn"
                 ).fetchall()
             ]
-            return {"counts": counts, "failed": failed, "blocked": blocked}
+            rejected = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT urn, reason, seen FROM seen_posts WHERE outcome='rejected' ORDER BY urn"
+                ).fetchall()
+            ]
+            return {"counts": counts, "failed": failed, "blocked": blocked, "rejected": rejected}

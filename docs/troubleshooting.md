@@ -13,7 +13,9 @@ curl --fail --silent --show-error \
 `/status` returns the job counts under `counts`: `pending`, `ready`,
 `processing`, `imported`, `failed` and `blocked`. It also lists each failed
 or blocked job, with its URN, attempt count and error, under `failed` and
-`blocked`.
+`blocked`. Posts LinkedIn rejected are under `rejected`, each with its URN,
+the reason and how many times it was seen; a post LinkedIn reports as
+deleted (status 404) is not recorded there.
 `python -m linkedin_mirror status` prints the same response locally when the
 environment variables are set.
 

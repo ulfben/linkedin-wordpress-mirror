@@ -238,6 +238,10 @@ sudo systemctl start linkedin-mirror-worker.timer
 
 Check `/status` after the restart, then let the timer run the worker again.
 
+Opening a version 4 queue adds the `seen_posts` table and sets
+`PRAGMA user_version` to 4; existing jobs and images are kept. Back up
+`queue.sqlite3` first if you want a rollback point.
+
 ### Preserve dates when publishing drafts
 
 WordPress bulk publishing resets the publication dates of drafts. The recommended [LinkedIn Mirror Dates plugin](../wordpress-plugin/linkedin-mirror-dates.php) preserves the saved historical date when a completed imported draft is first published, including through bulk edit. Install the PHP file in the site's plugins directory and activate it:
