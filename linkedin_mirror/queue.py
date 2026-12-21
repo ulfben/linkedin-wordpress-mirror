@@ -183,39 +183,120 @@ def image_expiry(value: object, now: int) -> int | None:
     return expires
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS jobs (
-    urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed','blocked')),
-    wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
-    attempts INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS images (
-    post_urn TEXT NOT NULL REFERENCES jobs(urn) ON DELETE CASCADE,
-    position INTEGER NOT NULL, urn TEXT NOT NULL, url TEXT, expires INTEGER,
-    attachment_id INTEGER, attachment_url TEXT, alt_text TEXT,
-    unavailable_attempts INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (post_urn, position)
-);
-CREATE INDEX IF NOT EXISTS images_urn ON images(urn);
-CREATE TABLE IF NOT EXISTS seen_posts (
-    urn TEXT PRIMARY KEY,
-    outcome TEXT NOT NULL CHECK (outcome IN ('rejected','skipped')),
-    reason TEXT NOT NULL,
-    first_seen INTEGER NOT NULL,
-    last_seen INTEGER NOT NULL,
-    seen INTEGER NOT NULL DEFAULT 1
-);
-"""
+def _table_columns(db: sqlite3.Connection, table: str) -> set[str]:
+    return {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
 
-JOBS_V3 = """
-CREATE TABLE jobs_v3 (
-    urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed','blocked')),
-    wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
-    attempts INTEGER NOT NULL DEFAULT 0
-);
-"""
+
+def _infer_version(db: sqlite3.Connection) -> int:
+    """Read the schema version of a database that predates user_version."""
+    tables = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "jobs" not in tables:
+        return 0
+    if "attempts" not in _table_columns(db, "jobs"):
+        return 1
+    jobs_sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()[0] or ""
+    if "'blocked'" not in jobs_sql:
+        return 2
+    if "seen_posts" not in tables:
+        return 3
+    return 4
+
+
+def _v1_initial(db: sqlite3.Connection) -> None:
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS jobs (
+            urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported')),
+            wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS images (
+            post_urn TEXT NOT NULL REFERENCES jobs(urn) ON DELETE CASCADE,
+            position INTEGER NOT NULL, urn TEXT NOT NULL, url TEXT, expires INTEGER,
+            attachment_id INTEGER, attachment_url TEXT, alt_text TEXT,
+            PRIMARY KEY (post_urn, position)
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS images_urn ON images(urn)")
+
+
+def _v2_attempts(db: sqlite3.Connection) -> None:
+    db.execute("""
+        CREATE TABLE jobs_v2 (
+            urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed')),
+            wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+    db.execute("""
+        INSERT INTO jobs_v2 (urn,payload,published_ms,state,wp_id,error,retry_at,attempts)
+        SELECT urn,payload,published_ms,state,wp_id,error,retry_at,0 FROM jobs
+    """)
+    db.execute("DROP TABLE jobs")
+    db.execute("ALTER TABLE jobs_v2 RENAME TO jobs")
+    if "unavailable_attempts" not in _table_columns(db, "images"):
+        db.execute("ALTER TABLE images ADD COLUMN unavailable_attempts INTEGER NOT NULL DEFAULT 0")
+
+
+def _v3_blocked(db: sqlite3.Connection) -> None:
+    db.execute("""
+        CREATE TABLE jobs_v3 (
+            urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported','failed','blocked')),
+            wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0,
+            attempts INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+    db.execute("""
+        INSERT INTO jobs_v3 (urn,payload,published_ms,state,wp_id,error,retry_at,attempts)
+        SELECT urn,payload,published_ms,state,wp_id,error,retry_at,attempts FROM jobs
+    """)
+    db.execute("DROP TABLE jobs")
+    db.execute("ALTER TABLE jobs_v3 RENAME TO jobs")
+    if "unavailable_attempts" not in _table_columns(db, "images"):
+        db.execute("ALTER TABLE images ADD COLUMN unavailable_attempts INTEGER NOT NULL DEFAULT 0")
+
+
+def _v4_seen_posts(db: sqlite3.Connection) -> None:
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS seen_posts (
+            urn TEXT PRIMARY KEY,
+            outcome TEXT NOT NULL CHECK (outcome IN ('rejected','skipped')),
+            reason TEXT NOT NULL,
+            first_seen INTEGER NOT NULL,
+            last_seen INTEGER NOT NULL,
+            seen INTEGER NOT NULL DEFAULT 1
+        )
+    """)
+
+
+MIGRATIONS = [
+    (1, _v1_initial),
+    (2, _v2_attempts),
+    (3, _v3_blocked),
+    (4, _v4_seen_posts),
+]
+
+
+def _run_migration(db: sqlite3.Connection, target: int, migration) -> None:
+    # Foreign keys are a connection setting, not a transactional one, so turn
+    # them off before BEGIN; otherwise the jobs table rebuild would cascade
+    # into images. Restore the connection's normal setting afterwards.
+    db.execute("PRAGMA foreign_keys=OFF")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            migration(db)
+            db.execute(f"PRAGMA user_version={target}")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        else:
+            db.execute("COMMIT")
+    finally:
+        db.execute("PRAGMA foreign_keys=ON")
 
 
 class Queue:
@@ -226,35 +307,18 @@ class Queue:
         path.parent.chmod(0o700)
         with self.connect() as db:
             path.chmod(0o600)
-            db.executescript(SCHEMA)
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
-            jobs_sql = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()[0]
-            if "attempts" not in columns:
-                self._rebuild_jobs(db, keep_attempts=False)
-            elif "'blocked'" not in jobs_sql:
-                self._rebuild_jobs(db, keep_attempts=True)
-            image_columns = {row["name"] for row in db.execute("PRAGMA table_info(images)")}
-            if "unavailable_attempts" not in image_columns:
-                db.execute("ALTER TABLE images ADD COLUMN unavailable_attempts INTEGER NOT NULL DEFAULT 0")
-            db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            self._migrate(db)
 
     @staticmethod
-    def _rebuild_jobs(db: sqlite3.Connection, *, keep_attempts: bool):
-        db.execute("PRAGMA foreign_keys=OFF")
-        db.executescript(JOBS_V3)
-        if keep_attempts:
-            db.execute("""
-                INSERT INTO jobs_v3 (urn,payload,published_ms,state,wp_id,error,retry_at,attempts)
-                SELECT urn,payload,published_ms,state,wp_id,error,retry_at,attempts FROM jobs
-            """)
-        else:
-            db.execute("""
-                INSERT INTO jobs_v3 (urn,payload,published_ms,state,wp_id,error,retry_at,attempts)
-                SELECT urn,payload,published_ms,state,wp_id,error,retry_at,0 FROM jobs
-            """)
-        db.execute("DROP TABLE jobs")
-        db.execute("ALTER TABLE jobs_v3 RENAME TO jobs")
-        db.execute("PRAGMA foreign_keys=ON")
+    def _migrate(db: sqlite3.Connection) -> None:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            version = _infer_version(db)
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(f"Queue schema version {version} is newer than this code ({SCHEMA_VERSION})")
+        for target, migration in MIGRATIONS:
+            if target > version:
+                _run_migration(db, target, migration)
 
     @contextmanager
     def connect(self):

@@ -64,3 +64,16 @@ Back up `queue.sqlite3` if you want to keep the record of imported posts.
 Deleting the state directory makes the importer forget which posts and
 attachments it has already created; it can then find existing posts again by
 their source metadata or slug, but the queue history is lost.
+
+## Upgrading the queue
+
+The queue applies schema changes as ordered migrations when it is first
+opened after an upgrade. Each migration runs in its own transaction. If one
+fails, the queue stays at the previous version and its jobs and images are
+unchanged. A database that is already at the current version is opened
+without any schema change.
+
+Stop the receiver and the worker timer before upgrading. Copy the state
+directory, or at least `queue.sqlite3`, to a safe place so you can roll back.
+The first process to open the queue after the upgrade applies the migrations;
+the other process then finds the new version and does nothing.
