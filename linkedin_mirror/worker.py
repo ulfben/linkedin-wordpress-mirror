@@ -148,3 +148,11 @@ def process_one(
         queue.fail(urn, message, exc.image_position)
         print(f"Import of {urn} failed: {message}", flush=True)
         return True
+    except Exception as exc:
+        # Anything outside a named stage (a full disk, a permission error, a
+        # damaged queue row) is recorded too, so one job can't stop the worker
+        # and come back first in line on every run.
+        message = describe_error("import", exc)
+        queue.fail(urn, message)
+        print(f"Import of {urn} failed: {message}", flush=True)
+        return True

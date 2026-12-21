@@ -221,6 +221,20 @@ class QueueTests(unittest.TestCase):
         with self.queue.connect() as db:
             self.assertIsNotNone(db.execute("SELECT url FROM images WHERE urn=?", (IMAGE,)).fetchone()[0])
 
+    def test_unexpected_error_is_recorded_instead_of_stopping_the_worker(self):
+        # The temporary download folder can't be created (here: its parent is
+        # missing; in production: a full disk or a permission error). The job
+        # must be recorded as failed and retried, not left in 'processing'.
+        self.queue.prepare(batch(raw_post()))
+        with redirect_stdout(StringIO()) as log:
+            self.assertTrue(process_one(self.queue, FakeWordPress(), self.root / "missing"))
+        with self.queue.connect() as db:
+            job = db.execute("SELECT state, attempts, error FROM jobs").fetchone()
+        self.assertIn(job["state"], ("pending", "ready"))
+        self.assertEqual(job["attempts"], 1)
+        self.assertTrue(job["error"].startswith("import: FileNotFoundError"), job["error"])
+        self.assertIn("failed: import: FileNotFoundError", log.getvalue())
+
     def test_failures_back_off_then_stop_in_failed_state(self):
         self.queue.prepare(batch(raw_post()))
         wp = FakeWordPress()
