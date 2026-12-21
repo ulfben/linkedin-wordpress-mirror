@@ -24,6 +24,15 @@ All values are read when the receiver or worker starts. After changing the
 environment file, restart the receiver and let the next worker run pick up
 the change.
 
+### Time limits
+
+Link resolution gets 30 seconds per post, and each request inside it at most
+5 seconds. The DNS lookup counts against the same deadline, so a slow
+resolver cannot stretch it. Image downloads get 60 seconds in total, with at
+most 20 seconds per request and redirects counted in the total. When a link
+budget runs out, the remaining links keep their shortened URLs and the worker
+logs one warning; a slow page never fails the import.
+
 ## State directory
 
 `MIRROR_STATE_DIR` contains:
