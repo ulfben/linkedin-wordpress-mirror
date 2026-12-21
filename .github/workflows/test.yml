@@ -26,7 +26,7 @@ jobs:
       - name: Tests with branch coverage
         if: matrix.python-version == '3.12'
         run: |
-          python -m coverage run --branch -m unittest discover -s tests -v
+          python -m coverage run --branch --source=linkedin_mirror -m unittest discover -s tests -v
           python -m coverage report --show-missing
       - name: Tests
         if: matrix.python-version != '3.12'
@@ -110,6 +110,7 @@ jobs:
       - name: WordPress integration tests
         env:
           WORDPRESS_TEST_PATH: ${{ runner.temp }}/wordpress
+          WORDPRESS_TEST_REQUIRED: "1"
         run: python -m unittest tests.test_wordpress_integration -v
 
   lint:
