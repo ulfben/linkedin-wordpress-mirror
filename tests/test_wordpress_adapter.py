@@ -2,8 +2,12 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+from linkedin_mirror.wordpress import JSON_MARKER, WordPress, WordPressError
 
 
 @unittest.skipUnless(shutil.which("php"), "PHP CLI is required to test the WordPress adapter")
@@ -25,7 +29,7 @@ class WordPressAdapterTests(unittest.TestCase):
     def call(self, scenario, **fields):
         result = self.run_adapter(scenario, **fields)
         result.check_returncode()
-        return json.loads(result.stdout)
+        return json.loads(result.stdout.rsplit(JSON_MARKER, 1)[1])
 
     def test_create_draft_leaves_slug_for_wordpress(self):
         for scenario in ("new", "legacy"):
@@ -80,3 +84,33 @@ class WordPressAdapterTests(unittest.TestCase):
         result = self.run_adapter("duplicate", action="find_post")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Multiple WordPress posts match this LinkedIn source", result.stderr)
+
+
+class WordPressCommandTests(unittest.TestCase):
+    def fake_wp(self, directory, body):
+        script = Path(directory) / "wp"
+        script.write_text(f"#!{sys.executable}\nimport sys\nsys.stdin.read()\n{body}", encoding="utf-8")
+        script.chmod(0o755)
+        return WordPress("/tmp/wordpress", 1, 0, 0, wp=str(script))
+
+    def test_output_before_the_marker_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            adapter = self.fake_wp(
+                directory,
+                f"print('Warning: a plugin printed a notice')\nprint({JSON_MARKER!r})\nprint('{{\"id\": 12}}')\n",
+            )
+            self.assertEqual(adapter.call("find_post", urn="urn:li:share:1", slug="example"), {"id": 12})
+
+    def test_failure_reports_the_operation_and_first_stderr_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            adapter = self.fake_wp(
+                directory,
+                "print('Error: could not connect to WordPress', file=sys.stderr)\n"
+                "print('Second line is not part of the message', file=sys.stderr)\n"
+                "raise SystemExit(2)\n",
+            )
+            with self.assertRaises(WordPressError) as caught:
+                adapter.call("create_draft", urn="urn:li:share:1")
+            self.assertIn("create_draft", str(caught.exception))
+            self.assertIn("could not connect to WordPress", str(caught.exception))
+            self.assertNotIn("Second line", str(caught.exception))

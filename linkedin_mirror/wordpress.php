@@ -208,4 +208,5 @@ switch ($input['action'] ?? '') {
     default:
         lm_fail('Unknown importer action');
 }
+WP_CLI::line('--LINKEDIN-MIRROR-JSON--');
 WP_CLI::line(wp_json_encode($result, JSON_UNESCAPED_SLASHES));

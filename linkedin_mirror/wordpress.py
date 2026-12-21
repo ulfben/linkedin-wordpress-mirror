@@ -1,15 +1,22 @@
 import json
 
-# The WP-CLI command is the operator's configured local binary; arguments are passed as a list.
+# The command is the operator's binary and arguments are a list.
 import subprocess  # nosec B404
 from pathlib import Path
 
 from .model import ImageRef, Post
 from .transform import Attachment
 
+JSON_MARKER = "--LINKEDIN-MIRROR-JSON--"
+
 
 class WordPressError(RuntimeError):
     pass
+
+
+def _stderr_detail(stderr: str) -> str:
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    return lines[0] if lines else ""
 
 
 class WordPress:
@@ -33,9 +40,19 @@ class WordPress:
                 timeout=120,
                 check=True,
             )
-            return json.loads(result.stdout)
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            raise WordPressError(f"WordPress operation {action} failed") from exc
+        except subprocess.CalledProcessError as exc:
+            message = f"WordPress operation {action} failed"
+            detail = _stderr_detail(exc.stderr or "")
+            raise WordPressError(f"{message}: {detail}" if detail else message) from exc
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise WordPressError(f"WordPress operation {action} failed: {exc}") from exc
+        parts = result.stdout.rsplit(JSON_MARKER, 1)
+        if len(parts) != 2:
+            raise WordPressError(f"WordPress operation {action} failed: WP-CLI returned no JSON result")
+        try:
+            return json.loads(parts[1])
+        except ValueError as exc:
+            raise WordPressError(f"WordPress operation {action} failed: WP-CLI returned invalid JSON") from exc
 
     def find_post(self, post: Post) -> int | None:
         response = self.call("find_post", urn=post.urn, slug=post.slug)
