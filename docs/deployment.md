@@ -1,19 +1,85 @@
 # Deployment
 
-The following configuration is a starting point for integration testing. Use a dedicated test installation or keep imports as drafts. The receiver and worker have completed an initial live batch test on Linux.
+The following configuration is a starting point for integration testing. Use a dedicated test installation or keep imports as drafts.
 
 ## 1. Prepare the host
 
-Install Python 3.11 or later, a production WSGI server such as Gunicorn, and WP-CLI. Use a dedicated unprivileged service account that can run WP-CLI against the target WordPress site and write its media directory. Ensure the site has a valid TLS endpoint.
+Install Python 3.11 or later, the `python3-venv` package, a production WSGI
+server such as Gunicorn, and WP-CLI. The service account must be able to run
+WP-CLI against the target WordPress site and write its media directory. The
+site must have a valid TLS endpoint.
 
-Clone this repository to a service directory and create a virtual environment:
+The examples use `linkedin-mirror` as the service user and these paths:
+
+- `/opt/linkedin-mirror` — the checkout and virtual environment.
+- `/var/lib/linkedin-mirror` — the state directory.
+- `/etc/linkedin-mirror/environment` — the environment file.
+
+Replace them if you use different names.
+
+### Create the service user and directories
+
+Run these commands as root. They create a system user with no login shell,
+the checkout directory and the private state directory:
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install . gunicorn
+sudo useradd --system --home-dir /opt/linkedin-mirror \
+  --shell /usr/sbin/nologin linkedin-mirror
+sudo install -d -m 750 -o linkedin-mirror -g linkedin-mirror \
+  /opt/linkedin-mirror
+sudo install -d -m 700 -o linkedin-mirror -g linkedin-mirror \
+  /var/lib/linkedin-mirror
+sudo install -d -m 750 -o root -g linkedin-mirror /etc/linkedin-mirror
 ```
 
-Create a private state directory and a private environment file, outside the checkout. Use a randomly generated bridge token of at least 32 characters, for example `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. Give the environment file mode 600 and the state directory mode 700 for the chosen service user.
+Give the service user access to the WordPress installation. It must be able
+to read the site, run WP-CLI against it and write `wp-content/uploads`. The
+exact group and permissions depend on the site. For a typical installation
+owned by `www-data`:
+
+```sh
+sudo usermod -aG www-data linkedin-mirror
+sudo chgrp www-data /var/www/example/public_html/wp-content/uploads
+sudo chmod g+ws /var/www/example/public_html/wp-content/uploads
+sudo -u linkedin-mirror -H test -w \
+  /var/www/example/public_html/wp-content/uploads
+```
+
+Adjust the path and group to match the site. Do not run WordPress as root.
+
+### Install the application
+
+Run these commands as root. They clone the repository and install it, with
+Gunicorn, into a virtual environment owned by the service user:
+
+```sh
+sudo -u linkedin-mirror -H git clone \
+  https://github.com/ulfben/linkedin-wordpress-mirror.git \
+  /opt/linkedin-mirror
+sudo -u linkedin-mirror -H python3 -m venv /opt/linkedin-mirror/.venv
+sudo -u linkedin-mirror -H /opt/linkedin-mirror/.venv/bin/pip install \
+  --editable /opt/linkedin-mirror gunicorn
+```
+
+An editable install means that a later `git pull` in the checkout takes
+effect when the services restart.
+
+### Create the environment file
+
+Create the file as root, then edit it as the service user:
+
+```sh
+sudo install -m 600 -o linkedin-mirror -g linkedin-mirror /dev/null \
+  /etc/linkedin-mirror/environment
+sudo -u linkedin-mirror -H sh -c \
+  '${EDITOR:-vi} /etc/linkedin-mirror/environment'
+```
+
+Use a randomly generated bridge token of at least 32 characters:
+
+```sh
+python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+```
 
 ```ini
 LINKEDIN_ORGANIZATION_URN=urn:li:organization:123456
@@ -32,15 +98,86 @@ Replace every site-specific value. A category or tag ID of zero leaves the corre
 See [Configuration](configuration.md) for every environment variable and for
 what lives in the state directory.
 
-## 2. Run the receiver and worker
-
-Run the WSGI application bound only to localhost. With the above variables in its environment, the receiver command is:
+Check that the service user can reach WordPress before starting the
+services. Replace the path to WP-CLI if `WP_CLI` points somewhere else:
 
 ```sh
-.venv/bin/gunicorn --bind 127.0.0.1:8765 --workers 1 --threads 2 'linkedin_mirror.__main__:create_app()'
+sudo -u linkedin-mirror -H /usr/local/bin/wp \
+  --path=/var/www/example/public_html core is-installed
 ```
 
-Use the existing site's TLS reverse proxy to expose only this authenticated bridge under a dedicated path. Example Nginx location:
+## 2. Run the receiver and worker as services
+
+Create three systemd units. Run these commands as root.
+
+`/etc/systemd/system/linkedin-mirror-receiver.service`:
+
+```ini
+[Unit]
+Description=LinkedIn WordPress Mirror receiver
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=linkedin-mirror
+Group=linkedin-mirror
+WorkingDirectory=/opt/linkedin-mirror
+EnvironmentFile=/etc/linkedin-mirror/environment
+UMask=0077
+ExecStart=/opt/linkedin-mirror/.venv/bin/gunicorn --bind 127.0.0.1:8765 --workers 1 --threads 2 'linkedin_mirror.__main__:create_app()'
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/systemd/system/linkedin-mirror-worker.service`:
+
+```ini
+[Unit]
+Description=LinkedIn WordPress Mirror worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=linkedin-mirror
+Group=linkedin-mirror
+WorkingDirectory=/opt/linkedin-mirror
+EnvironmentFile=/etc/linkedin-mirror/environment
+UMask=0077
+ExecStart=/opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror work
+```
+
+`/etc/systemd/system/linkedin-mirror-worker.timer`:
+
+```ini
+[Unit]
+Description=Run the LinkedIn WordPress Mirror worker every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+Unit=linkedin-mirror-worker.service
+
+[Install]
+WantedBy=timers.target
+```
+
+Enable and start the receiver and the timer:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now linkedin-mirror-receiver.service
+sudo systemctl enable --now linkedin-mirror-worker.timer
+```
+
+The receiver binds the WSGI application to localhost only. Use the existing
+site's TLS reverse proxy to expose only this authenticated bridge under a
+dedicated path. Example Nginx location:
 
 ```nginx
 location /linkedin-mirror/ {
@@ -51,15 +188,27 @@ location /linkedin-mirror/ {
 }
 ```
 
-Every request requires the bridge token. The receiver rejects non-JSON, oversized and unauthenticated requests. Images are downloaded separately from HTTPS LinkedIn CDN addresses, and redirects are checked before fetching. Downloads are limited to 25 MiB per image in this initial implementation. The worker performs the WordPress operations locally, using WP-CLI under the service account.
+Every request requires the bridge token. The receiver rejects non-JSON,
+oversized and unauthenticated requests. Images are downloaded separately from
+HTTPS LinkedIn CDN addresses, and redirects are checked before fetching.
+Downloads are limited to 25 MiB per image. The worker performs the WordPress
+operations locally, using WP-CLI under the service account.
 
-Run the worker with the same environment, for example from a systemd timer every minute:
+The worker takes an exclusive Linux file lock to prevent overlapping runs,
+retries jobs whose metadata is still available, and leaves pending jobs
+available for the recovery scenario. If WP-CLI fails, inspect the service
+logs and the `jobs.error` field in the SQLite database. The worker records
+attachments before creating a draft and looks up existing WordPress objects
+on retry.
+
+Check the services with:
 
 ```sh
-.venv/bin/linkedin-wordpress-mirror work
+sudo systemctl status linkedin-mirror-receiver.service
+sudo systemctl status linkedin-mirror-worker.timer
+sudo journalctl -u linkedin-mirror-receiver.service
+sudo journalctl -u linkedin-mirror-worker.service
 ```
-
-It takes an exclusive Linux file lock to prevent overlapping runs, retries jobs whose metadata is still available, and leaves pending jobs available for the recovery scenario. If WP-CLI fails, inspect the service logs and the `jobs.error` field in the SQLite database. The worker records attachments before creating a draft and looks up existing WordPress objects on retry.
 
 For a local development receiver without Gunicorn, use `python -m linkedin_mirror serve`. The built-in receiver binds to loopback and is intended for development. `python -m linkedin_mirror status` shows job counts. The authenticated `/status` endpoint returns the same counts.
 
