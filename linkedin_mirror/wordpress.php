@@ -89,11 +89,20 @@ function lm_media_title($post_urn, $image_urn, $position) {
     return 'linkedin-' . str_replace(':', '-', $post_urn) . '-' . $position . '-' . substr(hash('sha256', $image_urn), 0, 12);
 }
 
-function lm_find_media($title) {
+function lm_find_media($post_urn, $image_urn) {
     global $wpdb;
+    lm_post_urn($post_urn);
+    if (!is_string($image_urn) || !preg_match('/^urn:li:image:[A-Za-z0-9_-]+$/D', $image_urn)) {
+        lm_fail('Invalid LinkedIn image identity');
+    }
     $ids = $wpdb->get_col($wpdb->prepare(
-        "SELECT ID FROM {$wpdb->posts} WHERE post_type='attachment' AND post_status='inherit' AND post_title=%s",
-        $title
+        "SELECT p.ID FROM {$wpdb->posts} p
+         JOIN {$wpdb->postmeta} m1 ON m1.post_id=p.ID
+           AND m1.meta_key='_linkedin_mirror_image_source' AND m1.meta_value=%s
+         JOIN {$wpdb->postmeta} m2 ON m2.post_id=p.ID
+           AND m2.meta_key='_linkedin_mirror_post_source' AND m2.meta_value=%s
+         WHERE p.post_type='attachment' AND p.post_status='inherit'",
+        $image_urn, $post_urn
     ));
     if (count($ids) > 1) {
         lm_fail('Multiple WordPress attachments match this LinkedIn image');
@@ -110,7 +119,7 @@ function lm_find_media($title) {
 }
 
 function lm_import_media($input, $title) {
-    $existing = lm_find_media($title);
+    $existing = lm_find_media($input['post_urn'], $input['image_urn']);
     if ($existing['id']) {
         return $existing;
     }
@@ -133,7 +142,7 @@ function lm_import_media($input, $title) {
         lm_fail('WordPress media upload failed: ' . $id->get_error_code());
     }
     update_post_meta($id, '_wp_attachment_image_alt', wp_slash($input['alt']));
-    return lm_find_media($title);
+    return lm_find_media($input['post_urn'], $input['image_urn']);
 }
 
 function lm_create_draft($input) {
@@ -214,9 +223,11 @@ switch ($input['action'] ?? '') {
         $result = lm_find_post($input['urn'], $input['slug']);
         break;
     case 'find_image':
+        $result = lm_find_media($input['post_urn'], $input['image_urn']);
+        break;
     case 'import_image':
         $title = lm_media_title($input['post_urn'], $input['image_urn'], (int) $input['position']);
-        $result = $input['action'] === 'find_image' ? lm_find_media($title) : lm_import_media($input, $title);
+        $result = lm_import_media($input, $title);
         break;
     case 'create_draft':
         $result = lm_create_draft($input);
