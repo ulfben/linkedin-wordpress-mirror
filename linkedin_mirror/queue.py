@@ -11,7 +11,7 @@ from urllib.parse import quote
 from .media import valid_download_url
 from .model import IMAGE_URN, Post, parse_post, skip_reason
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 MAX_ATTEMPTS = 5
 RETRY_BASE = 60
 RETRY_CAP = 3600
@@ -32,6 +32,7 @@ class ParsedBatch:
     skipped: list[dict]
     rejected: list[dict]
     not_found: list[str]
+    requested: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -123,7 +124,7 @@ def parse_batch(response: dict, organization: str) -> ParsedBatch:
             rejected.append({"id": urn, "reason": reason})
             if str(status) == "404":
                 not_found.append(urn)
-    return ParsedBatch(posts, skipped, rejected, not_found)
+    return ParsedBatch(posts, skipped, rejected, not_found, requested)
 
 
 def transient_image_status(status: object) -> bool:
@@ -223,7 +224,9 @@ def _infer_version(db: sqlite3.Connection) -> int:
         return 2
     if "seen_posts" not in tables:
         return 3
-    return 4
+    if "requests" not in tables:
+        return 4
+    return 5
 
 
 def _v1_initial(db: sqlite3.Connection) -> None:
@@ -296,11 +299,21 @@ def _v4_seen_posts(db: sqlite3.Connection) -> None:
     """)
 
 
+def _v5_requests(db: sqlite3.Connection) -> None:
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS requests (
+            urn TEXT PRIMARY KEY,
+            requested_at INTEGER NOT NULL
+        )
+    """)
+
+
 MIGRATIONS = [
     (1, _v1_initial),
     (2, _v2_attempts),
     (3, _v3_blocked),
     (4, _v4_seen_posts),
+    (5, _v5_requests),
 ]
 
 
@@ -371,14 +384,40 @@ class Queue:
             WHERE state IN ('pending','ready')
         """)
 
+    def job(self, urn: str) -> dict | None:
+        """Return one queued job, or None when the queue does not know it."""
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM jobs WHERE urn=?", (urn,)).fetchone()
+            return dict(row) if row else None
+
+    def is_requested(self, urn: str) -> bool:
+        with self.connect() as db:
+            return db.execute("SELECT 1 FROM requests WHERE urn=?", (urn,)).fetchone() is not None
+
+    def request(self, urn: str) -> bool:
+        """Record a fetch request; return False when it was already open."""
+        with self.connect() as db:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO requests (urn,requested_at) VALUES (?,?)", (urn, int(time.time()))
+            )
+            return bool(cursor.rowcount)
+
     def prepare(self, response: dict) -> dict:
         batch = parse_batch(response, self.organization)
         now = int(time.time())
         not_found = set(batch.not_found)
+        requested = set(batch.requested or ())
         inserted = 0
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             for post, raw in batch.posts:
+                if post.urn in requested:
+                    old = db.execute("SELECT state FROM jobs WHERE urn=?", (post.urn,)).fetchone()
+                    if old is not None and old["state"] == "imported":
+                        # A requested URN is being fetched again. Replace the old
+                        # imported job and its image manifest as one unit.
+                        db.execute("DELETE FROM images WHERE post_urn=?", (post.urn,))
+                        db.execute("DELETE FROM jobs WHERE urn=?", (post.urn,))
                 cursor = db.execute(
                     "INSERT OR IGNORE INTO jobs (urn,payload,published_ms,state) VALUES (?,?,?,?)",
                     (
@@ -395,18 +434,46 @@ class Queue:
                         [(post.urn, i, image.urn) for i, image in enumerate(post.images, 1)],
                     )
                 db.execute("DELETE FROM seen_posts WHERE urn=?", (post.urn,))
+                if post.urn in requested:
+                    db.execute("DELETE FROM requests WHERE urn=?", (post.urn,))
+            # A requested post LinkedIn reports as missing is an outcome the
+            # operator asked for, unlike an unsolicited 404 in a routine batch.
+            self._record_seen(
+                db,
+                "rejected",
+                (
+                    {"id": row["id"], "reason": "LinkedIn reports the requested post no longer exists"}
+                    for row in batch.rejected
+                    if row["id"] in not_found and row["id"] in requested
+                ),
+                now,
+            )
             self._record_seen(db, "rejected", (row for row in batch.rejected if row["id"] not in not_found), now)
             self._record_seen(db, "skipped", batch.skipped, now)
+            for urn in requested.intersection(not_found):
+                db.execute("DELETE FROM requests WHERE urn=?", (urn,))
+            for entry in batch.skipped:
+                if entry["id"] in requested:
+                    db.execute("DELETE FROM requests WHERE urn=?", (entry["id"],))
             self._refresh(db, now)
             missing = db.execute("""
                 SELECT DISTINCT images.urn FROM images JOIN jobs ON jobs.urn=images.post_urn
                 WHERE attachment_id IS NULL AND url IS NULL AND jobs.state='pending'
                 ORDER BY images.urn LIMIT 200
             """).fetchall()
+            requested_rows = db.execute("SELECT urn FROM requests ORDER BY requested_at,urn LIMIT 200").fetchall()
         ids = [row["urn"] for row in missing]
         batches = [
             {"ids_query": "List(" + ",".join(quote(urn, safe="") for urn in ids[i : i + 20]) + ")"}
             for i in range(0, len(ids), 20)
+        ]
+        request_ids = [row["urn"] for row in requested_rows]
+        post_batches = [
+            {
+                "ids_query": "List(" + ",".join(quote(urn, safe="") for urn in request_ids[i : i + 20]) + ")",
+                "ids": request_ids[i : i + 20],
+            }
+            for i in range(0, len(request_ids), 20)
         ]
         return {
             "accepted": inserted,
@@ -415,6 +482,7 @@ class Queue:
             "rejected": batch.rejected,
             "not_found": batch.not_found,
             "image_batches": batches,
+            "post_batches": post_batches,
         }
 
     @staticmethod
@@ -643,12 +711,20 @@ class Queue:
                     "SELECT urn, reason, seen FROM seen_posts WHERE outcome='rejected' ORDER BY urn"
                 ).fetchall()
             ]
+            requests = [
+                {
+                    "urn": row["urn"],
+                    "requested_at": datetime.fromtimestamp(row["requested_at"], UTC).isoformat(),
+                }
+                for row in db.execute("SELECT urn, requested_at FROM requests ORDER BY requested_at,urn").fetchall()
+            ]
             return {
                 "counts": counts,
                 "pending": pending,
                 "failed": failed,
                 "blocked": blocked,
                 "rejected": rejected,
+                "requests": requests,
             }
 
     def report(self) -> dict:

@@ -19,8 +19,9 @@ text-only job keeps the state `ready` while it waits for a retry time, so
 read `retry_at` to see why it has not been claimed. It also lists each failed
 or blocked job, with its URN, attempt count and error, under `failed` and
 `blocked`. Posts LinkedIn rejected are under `rejected`, each with its URN,
-the reason and how many times it was seen; a post LinkedIn reports as
-deleted (status 404) is not recorded there.
+the reason and how many times it was seen. A routine batch does not record a
+post LinkedIn reports as deleted (status 404); a 404 for a post you asked for
+with `fetch` is recorded there so you can see that it is gone.
 `python -m linkedin_mirror status` prints the same response locally when the
 environment variables are set.
 
@@ -28,8 +29,9 @@ To see how complete the archive is rather than what is waiting right now, run
 `python -m linkedin_mirror report`. It counts every post the mirror has seen
 — imported, waiting, failed, blocked, rejected or skipped — and lists the
 rejection and skip reasons with their counts. Add `--json` for
-machine-readable output. A post LinkedIn reports as deleted (status 404) is
-not counted: nothing says it still exists.
+machine-readable output. A routine 404 is not counted: nothing says the post
+still exists. A requested post that LinkedIn reports as missing is counted,
+because you asked and the outcome matters.
 
 ## The bridge returns 401 Unauthorized
 
@@ -37,8 +39,8 @@ The receiver rejected the `Authorization` header. Check that each Make HTTP
 module sends exactly `Bearer <token>`, with the same token as
 `MIRROR_TOKEN` in `/etc/linkedin-mirror/environment`.
 
-After changing the token, restart the receiver and update both HTTP modules
-in both Make scenarios. The old token gets `401 Unauthorized` immediately.
+After changing the token, restart the receiver and update the HTTP modules in
+all three Make scenarios. The old token gets `401 Unauthorized` immediately.
 If the reverse proxy does not forward the header, add
 `proxy_set_header Authorization $http_authorization;` to its location block.
 
@@ -62,8 +64,8 @@ Problems with individual posts do not fail the request. `/prepare` returns
 under a different key, or whose metadata cannot be parsed appears in
 `rejected` as `{"id": "<urn>", "reason": "<short reason>"}`. A post LinkedIn
 reports as `404` also appears in `not_found`. The next run asks for it again.
-The response still contains `accepted`, `duplicates`, `skipped` and
-`image_batches`, so existing Make mappings keep working.
+The response still contains `accepted`, `duplicates`, `skipped`,
+`image_batches` and `post_batches`, so existing Make mappings keep working.
 
 ## The bridge returns 503 or 500
 

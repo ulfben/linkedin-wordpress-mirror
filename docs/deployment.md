@@ -404,9 +404,24 @@ waiting for them, for example after a failed run. It doesn't need new posts.
    replace the address and the token as before.
 4. Save it, unscheduled.
 
+### Import the fetch scenario
+
+The fetch scenario answers requests made with
+`linkedin-wordpress-mirror fetch`. It asks the receiver for requested posts,
+gets them from LinkedIn, queues them, and supplies their image URLs.
+
+1. Create another scenario and import `make/fetch.blueprint.json`.
+2. Open **Get requested posts** and **Get image download URLs** and choose the
+   same LinkedIn connection.
+3. In **Find requested posts**, **Queue requested posts and find missing
+   images** and **Supply image download URLs**, replace the address and the
+   token as before.
+4. Save it, unscheduled. Run it by hand with **Run once** after each
+   `fetch`.
+
 ### Keep the execution history private
 
-Both blueprints set `"confidential": false`, so Make may keep the input and
+All three blueprints set `"confidential": false`, so Make may keep the input and
 output of every run in its execution history. For these scenarios that
 includes LinkedIn post text and signed image download URLs.
 
@@ -423,12 +438,13 @@ separate code change.
    2).
 2. Click **Run once** in the acquisition scenario.
 3. Open the output of `Queue posts and find missing images`. The response
-   contains `accepted`, `duplicates`, `skipped`, `rejected`, `not_found` and
-   `image_batches`. For the first post, `accepted` should be `1` and
+   contains `accepted`, `duplicates`, `skipped`, `rejected`, `not_found`,
+   `image_batches` and `post_batches`. For the first post, `accepted` should be `1` and
    `duplicates` should be `0`. A text-only post gives an empty
    `image_batches`; a post with images gives one or more batches. Make logs
-   the whole response, but both shipped blueprints read only `image_batches`,
-   so the other fields need no mapping. A post LinkedIn cannot return or
+   the whole response. The acquisition and recovery blueprints read only
+   `image_batches`; the fetch blueprint reads `post_batches` and
+   `image_batches`, so the other fields need no mapping. A post LinkedIn cannot return or
    whose metadata cannot be read appears in `rejected` with its URN and a
    short reason, and a `404` also appears in `not_found`; the other posts in
    the batch still queue.
@@ -471,10 +487,12 @@ few times and check:
   drafts and no duplicate images.
 - **Recovery:** running the recovery scenario when nothing is waiting does
   nothing; its first module's response has an empty `image_batches`.
+- **Fetch:** running the fetch scenario when nothing was requested does
+  nothing; its first module's response has an empty `post_batches`.
 - **Make credits:** note how many credits a run used, so you know what a
   nightly run of 20 posts will cost.
 
-## 5. Schedule both scenarios
+## 5. Schedule the routine scenarios
 
 When those checks pass, set **Limit** in **Watch organization
 posts** back to `20` and schedule the acquisition scenario to run nightly.
@@ -486,10 +504,39 @@ Schedule the recovery scenario separately, for example once an hour, so
 pending jobs get fresh download URLs before they expire. It also runs safely
 when there are no new posts.
 
+Leave the fetch scenario unscheduled; run it by hand only after `fetch`.
+
 Make credit use depends on the number of posts and image batches. Measure a
 real run before relying on a free-plan budget.
 
-## 6. Uninstall
+## 6. Fetch one post or compare with WordPress
+
+Use the `mirror_run` helper from section 1 so the command has the worker's
+user, groups and environment:
+
+```sh
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror \
+  fetch urn:li:share:1234567890
+```
+
+The command records the request and exits. Run the fetch scenario once in
+Make. If the post was imported and its WordPress draft is gone or in the
+trash, the scenario queues a fresh draft and reuses any images already in the
+Media Library. If WordPress cannot be asked about an existing import, the
+command refuses and records nothing.
+
+To compare the queue with WordPress without changing either side:
+
+```sh
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror reconcile
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror reconcile --json
+```
+
+It lists missing imports, imports in the trash, WordPress IDs now carrying
+another source URN, and finished imports the queue does not know. `reconcile`
+only reads; run `fetch` for a post you want back.
+
+## 7. Uninstall
 
 1. Stop and disable the receiver and the timer:
 
@@ -522,4 +569,4 @@ real run before relying on a free-plan budget.
    sudo userdel linkedin-mirror
    ```
 
-5. Delete the two Make scenarios and their LinkedIn connection.
+5. Delete the three Make scenarios and their LinkedIn connection.

@@ -37,12 +37,13 @@ logs one warning; a slow page never fails the import.
 
 `MIRROR_STATE_DIR` contains:
 
-- `queue.sqlite3` — the `jobs` and `images` tables. A job is `pending`,
+- `queue.sqlite3` — the `jobs`, `images`, `seen_posts` and `requests` tables. A job is `pending`,
   `ready`, `processing`, `imported`, `failed` or `blocked`. Imported jobs keep their
   LinkedIn URN and WordPress post ID; their stored payload and image rows are
   removed, and signed download URLs are cleared. A failed job keeps its
   attempt count and a readable error, and is not picked up again until it is
-  retried.
+  retried. `requests` holds the posts an operator asked for with
+  `linkedin-wordpress-mirror fetch`, until a Make fetch scenario answers.
 - `worker.lock` — an exclusive Linux `flock` that stops two workers importing
   at the same time.
 - Temporary directories for image downloads. They are removed after an
@@ -65,10 +66,14 @@ rejected are under `rejected`, with their URN, the reason and how many times
 they were seen. Posts that stopped being eligible for the mirror — because
 they became a reshare, changed author or are no longer public — are recorded
 in the same table as `skipped`, with a reason, so a later report can account
-for them. `linkedin-wordpress-mirror report` counts every post the mirror has
+for them. Open `fetch` requests are under `requests`, each with its URN and
+the time it was requested in ISO 8601 UTC. `linkedin-wordpress-mirror report` counts every post the mirror has
 seen by what became of it, and groups the rejected and skipped reasons; add
 `--json` for machine-readable output. To put a rejected post back in the
 queue:
+
+`report` only knows skipped posts seen since `skipped` was first recorded
+(schema version 4). Reshares from earlier runs are missing from its total.
 
 ```sh
 linkedin-wordpress-mirror retry urn:li:share:1234567890
@@ -76,6 +81,34 @@ linkedin-wordpress-mirror retry --all
 ```
 
 Retrying resets the attempt and image-unavailable counters and clears the error.
+
+To fetch one post again, including a post LinkedIn rejected earlier or an
+imported draft that was deleted or moved to the trash:
+
+```sh
+linkedin-wordpress-mirror fetch urn:li:share:1234567890
+```
+
+`fetch` only records the request. The next run of the Make fetch scenario
+asks LinkedIn for it and supplies its image URLs. The command accepts the
+same `urn:li:share:` and `urn:li:ugcPost:` URNs as the queue. It refuses a
+post that is already queued or imported and visible in WordPress, and names
+`retry` for a failed or blocked job. If WordPress cannot be asked whether an
+imported post still exists, it refuses rather than guessing.
+
+To compare the queue with WordPress without changing either side:
+
+```sh
+linkedin-wordpress-mirror reconcile
+linkedin-wordpress-mirror reconcile --json
+```
+
+It lists imported posts that are missing from WordPress or in its trash,
+imported posts whose WordPress ID now belongs to another `_linkedin_mirror_source`,
+and finished imports in WordPress that the queue does not know. Each group
+names the URNs, their WordPress IDs and what to do next. `fetch` brings a
+missing or trashed import back as a new draft. Reconcile never applies a
+change: an editor may have deleted a draft on purpose.
 
 Back up `queue.sqlite3` if you want to keep the record of imported posts.
 Deleting the state directory makes the importer forget which posts and
@@ -94,3 +127,7 @@ Stop the receiver and the worker timer before upgrading. Copy the state
 directory, or at least `queue.sqlite3`, to a safe place so you can roll back.
 The first process to open the queue after the upgrade applies the migrations;
 the other process then finds the new version and does nothing.
+
+Version 5 adds the `requests` table and changes nothing else. Copy the queue
+before upgrading. Older code refuses a version 5 queue, so going back to an
+older version needs the backed-up queue as well as the older program.
