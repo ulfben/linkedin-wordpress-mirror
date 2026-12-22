@@ -22,6 +22,10 @@ IMAGE_URL_MAX_LIFETIME = 365 * 24 * 60 * 60
 IMAGE_URL_DEFAULT_LIFETIME = 600
 
 
+class ValidationError(ValueError):
+    """A LinkedIn payload whose problem the receiver may tell the caller."""
+
+
 @dataclass(frozen=True)
 class ParsedBatch:
     posts: list[tuple[Post, dict]]
@@ -54,14 +58,14 @@ def parse_batch(response: dict, organization: str) -> ParsedBatch:
     if isinstance(response, dict) and "response" in response:
         requested = response.get("requested_ids")
         if not isinstance(requested, list) or not all(isinstance(urn, str) for urn in requested):
-            raise ValueError("Missing requested LinkedIn post IDs")
+            raise ValidationError("Missing requested LinkedIn post IDs")
         response = response["response"]
     if not isinstance(response, dict) or not isinstance(response.get("results"), dict):
-        raise ValueError("Expected a LinkedIn batch posts response with results")
+        raise ValidationError("Expected a LinkedIn batch posts response with results")
     statuses = response.get("statuses") or {}
     errors = response.get("errors") or {}
     if not isinstance(statuses, dict) or not isinstance(errors, dict):
-        raise ValueError("Expected LinkedIn status and error maps")
+        raise ValidationError("Expected LinkedIn status and error maps")
 
     posts = []
     skipped = []
@@ -140,7 +144,7 @@ def transient_image_status(status: object) -> bool:
 def parse_images(response: dict, now: int) -> ParsedImages:
     """Turn a LinkedIn images response into valid download URLs and rejections."""
     if not isinstance(response, dict) or not isinstance(response.get("results"), dict):
-        raise ValueError("Expected a LinkedIn batch images response with results")
+        raise ValidationError("Expected a LinkedIn batch images response with results")
     updates = []
     unavailable: list[tuple[str, object]] = []
     transient: list[tuple[str, object]] = []
@@ -173,7 +177,7 @@ def parse_images(response: dict, now: int) -> ParsedImages:
         updates.append(ImageSupply(urn, url, expires, alt if isinstance(alt, str) else None))
     errors = response.get("errors") or {}
     if not isinstance(errors, dict):
-        raise ValueError("Expected a LinkedIn image error map")
+        raise ValidationError("Expected a LinkedIn image error map")
     answered = set(response["results"])
     for urn, error in errors.items():
         if urn in answered:

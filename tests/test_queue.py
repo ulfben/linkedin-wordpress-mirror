@@ -1092,6 +1092,24 @@ class QueueTests(unittest.TestCase):
             bridge_call(app, token, "POST", "/prepare", b'{"results":'),
             ("400 Bad Request", {"error": "Invalid JSON payload"}),
         )
+        self.assertEqual(
+            bridge_call(app, token, "POST", "/prepare", {"unexpected": True}),
+            ("400 Bad Request", {"error": "Expected a LinkedIn batch posts response with results"}),
+        )
+        self.assertEqual(
+            bridge_call(app, token, "POST", "/images", []),
+            ("400 Bad Request", {"error": "Expected a LinkedIn batch images response with results"}),
+        )
+
+    def test_bridge_does_not_leak_an_unexpected_value_error(self):
+        token = "x" * 32
+        app = build_app(self.queue, token)
+        with patch.object(self.queue, "prepare", side_effect=ValueError("failed at /secret/path")):
+            with self.assertLogs("linkedin_mirror.__main__", level="ERROR") as logs:
+                status, payload = bridge_call(app, token, "POST", "/prepare", batch(raw_post()))
+        self.assertEqual(status, "500 Internal Server Error")
+        self.assertEqual(payload, {"error": "Internal server error"})
+        self.assertIn("failed at /secret/path", "\n".join(logs.output))
 
     def test_bridge_returns_503_when_the_queue_is_locked(self):
         token = "x" * 32
