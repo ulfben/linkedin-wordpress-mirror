@@ -4,6 +4,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -533,6 +534,27 @@ class Queue:
     def status(self) -> dict:
         with self.connect() as db:
             counts = dict(db.execute("SELECT state, COUNT(*) FROM jobs GROUP BY state").fetchall())
+            waiting: dict[str, list[str]] = {}
+            for row in db.execute(
+                "SELECT post_urn, urn FROM images "
+                "WHERE attachment_id IS NULL AND url IS NULL ORDER BY post_urn, position"
+            ).fetchall():
+                waiting.setdefault(row["post_urn"], []).append(row["urn"])
+            pending = []
+            for row in db.execute(
+                "SELECT urn, state, attempts, error, retry_at FROM jobs WHERE state IN ('pending','ready') ORDER BY urn"
+            ).fetchall():
+                retry_at = row["retry_at"]
+                pending.append(
+                    {
+                        "urn": row["urn"],
+                        "state": row["state"],
+                        "attempts": row["attempts"],
+                        "error": row["error"],
+                        "retry_at": datetime.fromtimestamp(retry_at, UTC).isoformat() if retry_at else None,
+                        "waiting_images": waiting.get(row["urn"], []),
+                    }
+                )
             failed = [
                 dict(row)
                 for row in db.execute(
@@ -551,4 +573,10 @@ class Queue:
                     "SELECT urn, reason, seen FROM seen_posts WHERE outcome='rejected' ORDER BY urn"
                 ).fetchall()
             ]
-            return {"counts": counts, "failed": failed, "blocked": blocked, "rejected": rejected}
+            return {
+                "counts": counts,
+                "pending": pending,
+                "failed": failed,
+                "blocked": blocked,
+                "rejected": rejected,
+            }

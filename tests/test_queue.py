@@ -5,6 +5,7 @@ import sys
 import time
 import unittest
 from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -250,6 +251,50 @@ class QueueTests(unittest.TestCase):
             self.queue.status()["rejected"],
             [{"urn": URN, "reason": "LinkedIn reported status 503", "seen": 2}],
         )
+
+    def test_status_explains_pending_jobs_and_waiting_images(self):
+        self.queue.prepare(batch(raw_post(images=(IMAGE,))))
+        self.assertEqual(
+            self.queue.status()["pending"],
+            [
+                {
+                    "urn": URN,
+                    "state": "pending",
+                    "attempts": 0,
+                    "error": None,
+                    "retry_at": None,
+                    "waiting_images": [IMAGE],
+                }
+            ],
+        )
+
+        self.queue.supply_images(image_batch())
+        pending = self.queue.status()["pending"]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["state"], "ready")
+        self.assertEqual(pending[0]["waiting_images"], [])
+
+    def test_status_pending_entry_reports_the_next_retry_time(self):
+        self.queue.prepare(batch(raw_post()))
+        wp = FakeWordPress()
+        wp.fail_always = True
+        before = int(time.time())
+        with redirect_stdout(StringIO()):
+            process_one(self.queue, wp, self.root)
+        after = int(time.time())
+
+        pending = self.queue.status()["pending"]
+        self.assertEqual(len(pending), 1)
+        entry = pending[0]
+        # A text-only job needs no image, so the queue keeps it ready while it
+        # waits for the retry time; retry_at still explains the wait.
+        self.assertEqual((entry["state"], entry["attempts"]), ("ready", 1))
+        self.assertEqual(entry["waiting_images"], [])
+        self.assertIn("simulated WordPress failure", entry["error"])
+        retry_at = datetime.fromisoformat(entry["retry_at"])
+        self.assertEqual(retry_at.tzinfo, UTC)
+        self.assertGreaterEqual(retry_at.timestamp(), before + 60)
+        self.assertLessEqual(retry_at.timestamp(), after + 60)
 
     def test_deleted_posts_are_not_recorded(self):
         self.queue.prepare({"results": {}, "errors": {URN: {"status": 404, "message": "Not found"}}})
@@ -501,6 +546,7 @@ class QueueTests(unittest.TestCase):
         self.queue.supply_images(unavailable)
         status = self.queue.status()
         self.assertEqual(status["counts"], {"blocked": 1})
+        self.assertEqual(status["pending"], [])
         self.assertEqual(
             status["blocked"],
             [
@@ -663,12 +709,30 @@ class QueueTests(unittest.TestCase):
         app = build_app(self.queue, token)
         self.assertEqual(
             bridge_call(app, token, "GET", "/status"),
-            ("200 OK", {"counts": {}, "failed": [], "blocked": [], "rejected": []}),
+            ("200 OK", {"counts": {}, "pending": [], "failed": [], "blocked": [], "rejected": []}),
         )
         self.queue.prepare(batch(raw_post()))
         self.assertEqual(
             bridge_call(app, token, "GET", "/status"),
-            ("200 OK", {"counts": {"ready": 1}, "failed": [], "blocked": [], "rejected": []}),
+            (
+                "200 OK",
+                {
+                    "counts": {"ready": 1},
+                    "pending": [
+                        {
+                            "urn": URN,
+                            "state": "ready",
+                            "attempts": 0,
+                            "error": None,
+                            "retry_at": None,
+                            "waiting_images": [],
+                        }
+                    ],
+                    "failed": [],
+                    "blocked": [],
+                    "rejected": [],
+                },
+            ),
         )
         self.assertEqual(bridge_call(app, token, "GET", "/missing")[0], "404 Not Found")
         self.assertEqual(
