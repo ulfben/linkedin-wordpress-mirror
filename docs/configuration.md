@@ -11,7 +11,8 @@ receiver uses `LINKEDIN_ORGANIZATION_URN`, `MIRROR_TOKEN` and
 Commands run from the installed `linkedin-wordpress-mirror` command read the
 same file, or the one named with `--config PATH`. A value already present in
 the environment wins over the file, so the systemd units keep working exactly
-as before and a command can run with no file at all. The WSGI application
+as before, even when only root can read the file, and a command can run with
+no file at all. The WSGI application
 that Gunicorn imports, `create_app()`, only reads the environment.
 
 | Variable | Required | Default | What it does |
@@ -25,8 +26,8 @@ that Gunicorn imports, `create_app()`, only reads the environment.
 | `WORDPRESS_TAG_ID` | No | `0` | A numeric tag ID for imported drafts. `0` leaves the tag unset. A non-zero value must be an existing tag. |
 | `WP_CLI` | No | `wp` | The WP-CLI executable. Set an absolute path if the service user's `PATH` does not contain `wp`. |
 | `OMIT_TRAILING_PERSON_TAGS` | No | `true` | When true, a standalone final paragraph that contains only person mentions is omitted. Only the value `false` (case does not matter) keeps those paragraphs. Any other value is treated as true. |
-| `MIRROR_USER` | No | `linkedin-mirror` | The service account a command run with `sudo` becomes before it does any work. A different user or user ID `0` is refused. |
-| `MIRROR_GROUPS` | No | none | Extra groups for a command run with `sudo`, separated by commas. Use the group that can read `wp-config.php`, such as `www-data`. A group ID of `0` is refused. |
+| `MIRROR_USER` | No | `linkedin-mirror` | The service account a command run with `sudo` becomes before it does any work. An unknown user, or one with user ID `0`, is refused. |
+| `MIRROR_GROUPS` | No | none | Extra groups for a command run with `sudo`, separated by commas. Use the group that can read `wp-config.php`, such as `www-data`. An unknown group, or one with group ID `0`, is refused. |
 
 All values are read when the receiver or worker starts. After changing the
 environment file, restart the receiver and let the next worker run pick up
@@ -40,8 +41,8 @@ The file keeps the format systemd's `EnvironmentFile=` accepts:
 - blank lines and lines starting with `#` or `;`;
 - single or double quotes around a value with spaces.
 
-Nothing in the file is executed or expanded, so `$HOME` stays the four
-characters `$HOME`, and a value cannot run a command. If a line cannot be
+Nothing in the file is executed or expanded, so `$HOME` stays the
+literal text `$HOME`, and a value cannot run a command. If a line cannot be
 read, the command names its line number and stops without printing the line:
 the file may contain the bridge token.
 

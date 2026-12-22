@@ -78,8 +78,8 @@ directory and `wp-content/uploads`; WordPress core and the application
 checkout stay read-only. The worker sets `WP_CLI_CACHE_DIR` under the state
 directory because its root-owned home is not writable.
 
-The worker's `SupplementaryGroups=www-data` is the only long-lived process
-that receives the web server's group. The receiver unit deliberately has no
+The worker is the only service that receives the web server's group, through
+`SupplementaryGroups=www-data` in its unit. The receiver unit deliberately has no
 `SupplementaryGroups=`, so the internet-facing process cannot read a
 `wp-config.php` that only that group can read. A command run by hand gets the
 same group through `MIRROR_GROUPS=www-data`.
