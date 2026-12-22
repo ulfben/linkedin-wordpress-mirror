@@ -82,6 +82,13 @@ def resolve_addresses(host: str, port: int, deadline: float, message: str) -> li
     return outcome
 
 
+def tls_context() -> ssl.SSLContext:
+    """Verify certificates and require TLS 1.2, whatever the system's defaults are."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def _connect_socket(host: str, port: int, scheme: str, deadline: float, message: str) -> socket.socket:
     addresses = resolve_addresses(host, port, deadline, message)
     for family, kind, protocol, _, address in addresses:
@@ -93,7 +100,7 @@ def _connect_socket(host: str, port: int, scheme: str, deadline: float, message:
             sock.settimeout(remaining)
             sock.connect(address)
             if scheme == "https":
-                sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+                sock = tls_context().wrap_socket(sock, server_hostname=host)
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     raise TimeoutError(message)

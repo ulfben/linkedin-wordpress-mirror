@@ -1,12 +1,11 @@
 import http.client
 import socket
-import ssl
 from html.parser import HTMLParser
 from ipaddress import ip_address, ip_network
 from time import monotonic
 from urllib.parse import quote, urlsplit
 
-from .http import Deadline, resolve_addresses
+from .http import Deadline, resolve_addresses, tls_context
 
 MAX_HTML_BYTES = 512_000
 
@@ -55,7 +54,7 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
             sock.settimeout(remaining)
             sock.connect(address)
             if parts.scheme == "https":
-                sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+                sock = tls_context().wrap_socket(sock, server_hostname=host)
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     raise TimeoutError(message)
