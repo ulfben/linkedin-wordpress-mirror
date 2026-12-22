@@ -62,6 +62,30 @@ class WordPressAdapterTests(unittest.TestCase):
     def test_find_post_treats_a_published_legacy_import_as_complete(self):
         self.assertEqual(self.call("published_legacy", action="find_post"), {"id": 42, "complete": True})
 
+    def test_doctor_reports_the_configured_ids_and_uploads(self):
+        self.assertEqual(
+            self.call("doctor", action="doctor", author=1, category=2, tag=3),
+            {"author": 1, "category": 2, "tag": 3, "uploads": True},
+        )
+        self.assertEqual(
+            self.call("doctor", action="doctor", author=0, category=0, tag=0),
+            {"author": 0, "category": 0, "tag": 0, "uploads": True},
+        )
+
+    def test_doctor_reports_a_missing_term_and_unwritable_uploads(self):
+        self.assertEqual(
+            self.call("missing_term", action="doctor", author=1, category=2, tag=3),
+            {"author": 1, "category": 0, "tag": 0, "uploads": True},
+        )
+        self.assertEqual(
+            self.call("no_uploads", action="doctor", author=1, category=2, tag=3),
+            {"author": 1, "category": 2, "tag": 3, "uploads": False},
+        )
+        self.assertEqual(
+            self.call("unwritable_uploads", action="doctor", author=1, category=2, tag=3),
+            {"author": 1, "category": 2, "tag": 3, "uploads": False},
+        )
+
     def test_find_image_missing(self):
         result = self.call(
             "new",

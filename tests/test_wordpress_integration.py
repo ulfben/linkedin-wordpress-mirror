@@ -250,6 +250,12 @@ class WordPressIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(self.field(post_id, "post_title"), "Published legacy import")
 
+    def test_doctor_reports_the_configured_site(self):
+        self.assertEqual(
+            self.adapter.doctor(),
+            {"author": self.author, "category": self.category, "tag": self.tag, "uploads": True},
+        )
+
     def test_find_post_checks_every_content_match(self):
         source_url = f"https://www.linkedin.com/feed/update/{self.urn}/"
         mention = f'<!-- wp:paragraph --><p>See <a href="{source_url}">this update</a>.</p><!-- /wp:paragraph -->'

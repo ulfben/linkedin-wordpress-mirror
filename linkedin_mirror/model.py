@@ -80,3 +80,14 @@ def parse_post(raw: dict, organization: str) -> Post | None:
     except (ValueError, OverflowError, OSError) as exc:
         raise ValueError("Invalid LinkedIn publication date") from exc
     return Post(urn, commentary, date, tuple(images))
+
+
+def skip_reason(raw: object, organization: str) -> str:
+    """Why a stored or fetched post is not eligible for the mirror."""
+    if not isinstance(raw, dict):
+        return "stored LinkedIn post payload is empty"
+    if raw.get("author") != organization:
+        return "post author is no longer the configured organization"
+    if raw.get("reshareContext") is not None:
+        return "post became a reshare"
+    return "post is no longer public and published"

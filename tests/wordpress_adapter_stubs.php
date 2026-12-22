@@ -83,6 +83,15 @@ function wp_attachment_is_image($id) { return true; }
 function wp_get_attachment_url($id) { return 'https://example.test/image.jpg'; }
 function wp_slash($value) { return $value; }
 function is_wp_error($value) { return false; }
+function term_exists($id, $taxonomy) {
+    return getenv('LM_TEST_CASE') === 'missing_term' ? null : $id;
+}
+function wp_get_upload_dir() {
+    return [
+        'basedir' => getenv('LM_TEST_CASE') === 'unwritable_uploads' ? '/nonexistent/linkedin-mirror-uploads' : sys_get_temp_dir(),
+        'error' => getenv('LM_TEST_CASE') === 'no_uploads' ? 'Upload directory is not writable' : false,
+    ];
+}
 function delete_post_thumbnail($id) {}
 function get_post_thumbnail_id($id) { return 0; }
 function wp_json_encode($value, $flags) { return json_encode($value, $flags); }

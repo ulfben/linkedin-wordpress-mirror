@@ -237,6 +237,19 @@ function lm_create_draft($input) {
     return ['id' => (int) $id];
 }
 
+function lm_doctor($input) {
+    $author = (int) ($input['author'] ?? 0);
+    $category = (int) ($input['category'] ?? 0);
+    $tag = (int) ($input['tag'] ?? 0);
+    $uploads = wp_get_upload_dir();
+    return [
+        'author' => $author && get_userdata($author) ? $author : 0,
+        'category' => $category && term_exists($category, 'category') ? $category : 0,
+        'tag' => $tag && term_exists($tag, 'post_tag') ? $tag : 0,
+        'uploads' => empty($uploads['error']) && !empty($uploads['basedir']) && is_writable($uploads['basedir']),
+    ];
+}
+
 $input = json_decode(stream_get_contents(STDIN), true);
 if (!is_array($input)) {
     lm_fail('Invalid importer request');
@@ -254,6 +267,9 @@ switch ($input['action'] ?? '') {
         break;
     case 'create_draft':
         $result = lm_create_draft($input);
+        break;
+    case 'doctor':
+        $result = lm_doctor($input);
         break;
     default:
         lm_fail('Unknown importer action');
