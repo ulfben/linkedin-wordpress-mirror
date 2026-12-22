@@ -1,5 +1,8 @@
 # LinkedIn WordPress Mirror
 
+[![Tests](https://github.com/ulfben/linkedin-wordpress-mirror/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/ulfben/linkedin-wordpress-mirror/actions/workflows/test.yml)
+[![CodeQL](https://github.com/ulfben/linkedin-wordpress-mirror/actions/workflows/github-code-scanning/codeql/badge.svg?branch=main)](https://github.com/ulfben/linkedin-wordpress-mirror/actions/workflows/github-code-scanning/codeql)
+
 Our department has accumulated years of news, student achievements, event announcements and other material on LinkedIn. Social media is great for reaching people, but I'd rather not entrust our institutional memory to somebody else's platform.
 
 So I built a tool to bring it home.
