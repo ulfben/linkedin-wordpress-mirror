@@ -22,11 +22,10 @@ or blocked job, with its URN, attempt count and error, under `failed` and
 the reason and how many times it was seen. A routine batch does not record a
 post LinkedIn reports as deleted (status 404); a 404 for a post you asked for
 with `fetch` is recorded there so you can see that it is gone.
-`python -m linkedin_mirror status` prints the same response locally when the
-environment variables are set.
+`sudo linkedin-wordpress-mirror status` prints the same response locally.
 
 To see how complete the archive is rather than what is waiting right now, run
-`python -m linkedin_mirror report`. It counts every post the mirror has seen
+`sudo linkedin-wordpress-mirror report`. It counts every post the mirror has seen
 — imported, waiting, failed, blocked, rejected or skipped — and lists the
 rejection and skip reasons with their counts. Add `--json` for
 machine-readable output. A routine 404 is not counted: nothing says the post
@@ -100,8 +99,8 @@ job yet.
   the cause:
 
   ```sh
-  linkedin-wordpress-mirror retry urn:li:share:1234567890
-  linkedin-wordpress-mirror retry --all
+  sudo linkedin-wordpress-mirror retry urn:li:share:1234567890
+  sudo linkedin-wordpress-mirror retry --all
   ```
 
   A job left in `processing` after a crashed worker returns to `pending` on
@@ -115,7 +114,7 @@ worker is running.
 
 ## `doctor` reports FAIL
 
-`linkedin-wordpress-mirror doctor` prints one `ok` or `FAIL` line per check
+`sudo linkedin-wordpress-mirror doctor` prints one `ok` or `FAIL` line per check
 and exits non-zero if any check fails. It only reads; running it does not
 create or change the queue. The check names are stable:
 
@@ -140,18 +139,18 @@ create or change the queue. The check names are stable:
   term, and that `wp-content/uploads` is writable. A category or tag ID of
   zero is skipped.
 
-Run it with the same environment and user as the service. In the example
-deployment, define the `mirror_run` helper from
-[Deployment](deployment.md#run-commands-as-the-worker), then run:
+Run it with `sudo`, so it reads the same settings as the service and adopts
+the worker's groups from `MIRROR_GROUPS`:
 
 ```sh
-mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor
+sudo linkedin-wordpress-mirror doctor
 ```
 
 A `Permission denied` on `wp-config.php` while `ls -l` shows that the web
-server's group can read it usually means the command was started with
-`sudo -u`, which does not carry the worker unit's `SupplementaryGroups=`.
-Use `mirror_run` instead. Check the directories above the file with
+server's group can read it usually means `MIRROR_GROUPS` does not name that
+group, or the command was started as the service user instead of with
+`sudo`. Set `MIRROR_GROUPS` to the worker unit's `SupplementaryGroups=`.
+Check the directories above the file with
 `namei -l /var/www/example/public_html/wp-config.php`; a missing execute bit
 on a directory causes the same message. Do not loosen the file permission to
 make a command started with the wrong groups pass.
@@ -174,7 +173,7 @@ output. The adapter reads the result only after a marker line at the end of
 WP-CLI's output, so a notice printed before it does not break the import.
 
 ```sh
-mirror_run /usr/local/bin/wp --path=/var/www/example/public_html core is-installed
+sudo linkedin-wordpress-mirror doctor
 ```
 
 Check `WP_CLI`, `WORDPRESS_PATH` and `WORDPRESS_AUTHOR_ID` in the environment
@@ -183,17 +182,16 @@ missing, the receiver or worker stops with `Set <NAME>` in its log.
 
 ## Permission errors
 
-The service user must own the state directory and must be able to read the
-environment file and write the WordPress media directory. The application
-checkout is root-owned and read-only to the service user:
+The service user must own the state directory and write the WordPress media
+directory. The application checkout is root-owned and read-only to the
+service user. `doctor`, run with `sudo`, checks all of it with the worker's
+groups:
 
 ```sh
 ls -ld /opt/linkedin-mirror /var/lib/linkedin-mirror /etc/linkedin-mirror
 ls -l /etc/linkedin-mirror/environment
 ls -l /var/lib/linkedin-mirror/queue.sqlite3
-sudo -u linkedin-mirror -H test -r /etc/linkedin-mirror/environment
-mirror_run /usr/bin/test -w /var/www/example/public_html/wp-content/uploads
-mirror_run /usr/bin/test -r /var/www/example/public_html/wp-config.php
+sudo linkedin-wordpress-mirror doctor
 ```
 
 The application directory should be root-owned, mode `755`. The state
@@ -204,6 +202,12 @@ can read imported media. If root created files in the state directory, change
 their owner to the service user. An `unable to open database file` message in
 the receiver or worker log usually means the service user cannot write
 `queue.sqlite3` or its directory.
+
+If `doctor` reports that WordPress is not working, check that
+`MIRROR_GROUPS` names the worker unit's `SupplementaryGroups=` and that
+`namei -l /var/www/example/public_html/wp-config.php` shows an execute bit on
+every directory above it. A command run by hand is not inside the unit's
+sandbox, but it does use the same user and groups.
 
 ## An image never arrives
 
@@ -223,7 +227,7 @@ and stops asking for it. `/status` lists it under `blocked` with the image
 URN and LinkedIn's status. After the image becomes available, retry the job:
 
 ```sh
-linkedin-wordpress-mirror retry urn:li:share:1234567890
+sudo linkedin-wordpress-mirror retry urn:li:share:1234567890
 ```
 
 The retry resets the image counter and asks for a fresh download URL.

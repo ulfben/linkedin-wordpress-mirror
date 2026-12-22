@@ -1,6 +1,8 @@
 import hashlib
 import os
+import pwd
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -22,6 +24,10 @@ WORDPRESS_PATH = os.environ.get("WORDPRESS_TEST_PATH")
 WORDPRESS_REQUIRED = os.environ.get("WORDPRESS_TEST_REQUIRED", "").strip().lower() not in ("", "0", "false", "no")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 GALLERY_MARKER = "LINKEDIN-MIRROR-GALLERY-RAN"
+SERVICE_USER = "linkedin-mirror"
+EXTRA_GROUP = "www-data"
+COMMAND = shutil.which("linkedin-wordpress-mirror")
+SUDO = shutil.which("sudo")
 
 
 def pending_slug(urn: str) -> str:
@@ -41,6 +47,16 @@ def wordpress_is_ready() -> bool:
     except OSError:
         return False
     return result.returncode == 0
+
+
+def command_is_ready() -> bool:
+    if not COMMAND or not SUDO or os.geteuid() == 0:
+        return False
+    try:
+        pwd.getpwnam(SERVICE_USER)
+    except KeyError:
+        return False
+    return subprocess.run(["sudo", "-n", "true"], capture_output=True, check=False).returncode == 0
 
 
 @unittest.skipUnless(
@@ -477,3 +493,82 @@ class WordPressIntegrationTests(unittest.TestCase):
         self.assertEqual(wordpress_snapshot(), before_wordpress)
         self.assertEqual(queue_snapshot(), before_queue)
         self.assertEqual(self.wp("post", "list", "--post_type=post", "--format=count").stdout.strip(), post_count)
+
+    @unittest.skipUnless(command_is_ready(), "needs sudo, the installed command and a service account")
+    def test_sudo_doctor_reads_a_root_only_file_and_the_worker_group(self):
+        settings_path = Path("/etc/linkedin-mirror/environment")
+        if settings_path.exists():
+            self.skipTest("the default settings file already exists")
+
+        state = Path(tempfile.mkdtemp(prefix="linkedin-mirror-command-"))
+        self.addCleanup(subprocess.run, ["sudo", "-n", "rm", "-rf", str(state)], check=False)
+        self.sudo("chown", f"{SERVICE_USER}:{SERVICE_USER}", str(state))
+        self.sudo("chmod", "700", str(state))
+
+        self.sudo("install", "-d", "-m", "750", "-o", "root", "-g", "root", settings_path.parent)
+        self.addCleanup(self.remove_settings, settings_path)
+
+        wp_config = Path(self.path) / "wp-config.php"
+        original = wp_config.stat()
+        self.addCleanup(lambda: self.sudo("chown", f"{original.st_uid}:{original.st_gid}", str(wp_config)))
+        self.addCleanup(lambda: self.sudo("chmod", f"{stat.S_IMODE(original.st_mode):o}", str(wp_config)))
+        self.sudo("chown", f"root:{EXTRA_GROUP}", str(wp_config))
+        self.sudo("chmod", "640", str(wp_config))
+
+        uploads = Path(self.path) / "wp-content" / "uploads"
+        self.sudo("chgrp", "-R", EXTRA_GROUP, str(uploads))
+        self.sudo("chmod", "-R", "g+rwX", str(uploads))
+        self.sudo("find", str(uploads), "-type", "d", "-exec", "chmod", "g+s", "{}", "+")
+
+        values = {
+            "LINKEDIN_ORGANIZATION_URN": "urn:li:organization:123",
+            "MIRROR_TOKEN": "x" * 40,
+            "MIRROR_STATE_DIR": str(state),
+            "WORDPRESS_PATH": self.path,
+            "WORDPRESS_AUTHOR_ID": str(self.author),
+            "WORDPRESS_CATEGORY_ID": str(self.category),
+            "WORDPRESS_TAG_ID": str(self.tag),
+            "WP_CLI": shutil.which("wp") or "wp",
+            "WP_CLI_CACHE_DIR": str(state / "wp-cli-cache"),
+            "OMIT_TRAILING_PERSON_TAGS": "true",
+            "MIRROR_USER": SERVICE_USER,
+        }
+        self.install_settings(settings_path, {**values, "MIRROR_GROUPS": EXTRA_GROUP})
+        result = self.run_command("doctor")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertTrue(lines, result.stderr)
+        self.assertTrue(all(line.startswith("ok  ") for line in lines), result.stdout)
+
+        self.install_settings(settings_path, values)
+        failed = self.run_command("doctor")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("FAIL WordPress", failed.stdout)
+
+    def sudo(self, *args):
+        return subprocess.run(["sudo", "-n", *args], check=True, capture_output=True, text=True)
+
+    def remove_settings(self, path):
+        subprocess.run(["sudo", "-n", "rm", "-f", str(path)], check=False)
+        subprocess.run(["sudo", "-n", "rmdir", "--ignore-fail-on-non-empty", str(path.parent)], check=False)
+
+    def install_settings(self, destination, values):
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", prefix="linkedin-mirror-settings-", delete=False
+        ) as handle:
+            handle.write("".join(f"{name}={value}\n" for name, value in values.items()))
+            staged = handle.name
+        try:
+            self.sudo("install", "-m", "600", "-o", "root", "-g", "root", staged, str(destination))
+        finally:
+            Path(staged).unlink(missing_ok=True)
+
+    def run_command(self, *args):
+        return subprocess.run(
+            ["sudo", "-n", COMMAND or "linkedin-wordpress-mirror", *args],
+            cwd="/",
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )

@@ -53,9 +53,10 @@ sudo find /var/www/example/public_html/wp-content/uploads \
 ```
 
 Adjust the path and group to match the site. The worker unit below adds that
-group with `SupplementaryGroups=`, and `mirror_run` does the same for manual
-commands, so the service user does not need to be a member of the group in
-`/etc/group`. Do not run WordPress as root.
+group with `SupplementaryGroups=`, and `MIRROR_GROUPS` gives a command run by
+hand the same group, so the service user does not need to be a member of the
+group in `/etc/group`. The receiver unit has no such group and must not be
+able to read `wp-config.php`. Do not run WordPress as root.
 
 ### Install the application
 
@@ -70,6 +71,8 @@ sudo -H git clone \
 sudo -H python3 -m venv /opt/linkedin-mirror/.venv
 sudo -H /opt/linkedin-mirror/.venv/bin/pip install \
   --editable /opt/linkedin-mirror gunicorn
+sudo ln -s /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror \
+  /usr/local/bin/linkedin-wordpress-mirror
 ```
 
 An editable install means that a later `git pull` in the checkout takes
@@ -105,6 +108,8 @@ WORDPRESS_TAG_ID=0
 WP_CLI=/usr/local/bin/wp
 WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache
 OMIT_TRAILING_PERSON_TAGS=true
+MIRROR_USER=linkedin-mirror
+MIRROR_GROUPS=www-data
 ```
 
 Replace every site-specific value. A category or tag ID of zero leaves the corresponding taxonomy to the site's defaults. The author ID must be an existing WordPress user. `OMIT_TRAILING_PERSON_TAGS=false` preserves standalone person tag lists.
@@ -112,45 +117,35 @@ Replace every site-specific value. A category or tag ID of zero leaves the corre
 See [Configuration](configuration.md) for every environment variable and for
 what lives in the state directory.
 
-### Run commands as the worker
+### Run commands with sudo
 
 The worker gets the web server's group from `SupplementaryGroups=www-data` in
-its unit. A plain `sudo -u linkedin-mirror` does not carry that group, so a
-site whose `wp-config.php` is readable only by the web server's group would
-report a false `Permission denied`. Define this helper in your shell and use
-it for every command that needs the worker's user, groups and environment:
+its own unit. The receiver unit has no `SupplementaryGroups=`, so the
+internet-facing process cannot read a `wp-config.php` that only that group can
+read.
+
+For a command run by hand, use `sudo linkedin-wordpress-mirror`. It reads the
+root-owned settings file, becomes `MIRROR_USER` with its own groups plus
+`MIRROR_GROUPS`, cleans the environment and then does the work. The settings
+file in this guide therefore has `MIRROR_GROUPS=www-data`; replace that with
+the group in the worker unit's `SupplementaryGroups=`. Do not loosen
+`wp-config.php` or any other file permission to make a command without that
+group work.
+
+Check that the service user can reach WordPress before starting the services:
 
 ```sh
-mirror_run() {
-  sudo systemd-run --quiet --pipe --wait --collect \
-    --uid=linkedin-mirror --gid=linkedin-mirror \
-    --property=SupplementaryGroups=www-data \
-    --property=WorkingDirectory=/opt/linkedin-mirror \
-    --property=EnvironmentFile=/etc/linkedin-mirror/environment \
-    --setenv=WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
-    "$@"
-}
-```
-
-Replace `www-data` with the group in the worker unit's
-`SupplementaryGroups=`. Do not loosen `wp-config.php` or any other file
-permission to make `sudo -u` work.
-
-Check that the service user can reach WordPress before starting the
-services. Replace the path to WP-CLI if `WP_CLI` points somewhere else:
-
-```sh
-mirror_run /usr/local/bin/wp --path=/var/www/example/public_html core is-installed
+sudo linkedin-wordpress-mirror doctor
 ```
 
 ### Run the checks before the first import
 
-Run `doctor` as the service user before the first import and after every
-upgrade. It reads the environment, the state directory and WordPress; it
+Run `doctor` with `sudo` before the first import and after every upgrade. It
+reads the settings, the state directory and WordPress as the service user; it
 does not create the queue, migrate a schema or write anything.
 
 ```sh
-mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor
+sudo linkedin-wordpress-mirror doctor
 ```
 
 Every line starts with `ok` when that check passes. A line starting with
@@ -314,7 +309,7 @@ sudo journalctl -u linkedin-mirror-receiver.service
 sudo journalctl -u linkedin-mirror-worker.service
 ```
 
-For a local development receiver without Gunicorn, use `python -m linkedin_mirror serve`. The built-in receiver binds to loopback and is intended for development. `python -m linkedin_mirror status` shows job counts. The authenticated `/status` endpoint returns the same counts.
+For a local development receiver without Gunicorn, use `python -m linkedin_mirror serve`. The built-in receiver binds to loopback and is intended for development. `sudo linkedin-wordpress-mirror status` shows job counts. The authenticated `/status` endpoint returns the same counts.
 
 ### Optional: a separate receiver account
 
@@ -332,6 +327,10 @@ WordPress and `wp-content/uploads`. The queue creates its directory with mode
 cannot share it without relaxing those modes or changing the code. Keep the
 single account unless you are prepared to make that change as well.
 
+`MIRROR_GROUPS` is for commands run with `sudo`; it does not add the group to
+the receiver service. Keep `SupplementaryGroups=www-data` out of the receiver
+unit so a compromised receiver cannot read `wp-config.php`.
+
 ### Update the application
 
 Pause the worker timer and let an active worker finish before stopping the
@@ -346,6 +345,8 @@ sudo systemctl stop linkedin-mirror-receiver.service
 sudo -H git -C /opt/linkedin-mirror pull --ff-only
 sudo -H /opt/linkedin-mirror/.venv/bin/pip install \
   --editable /opt/linkedin-mirror gunicorn
+sudo ln -sf /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror \
+  /usr/local/bin/linkedin-wordpress-mirror
 sudo systemctl start linkedin-mirror-receiver.service
 sudo systemctl start linkedin-mirror-worker.timer
 ```
@@ -431,7 +432,7 @@ waiting for them, for example after a failed run. It doesn't need new posts.
 ### Import the fetch scenario
 
 The fetch scenario answers requests made with
-`linkedin-wordpress-mirror fetch`. It asks the receiver for requested posts,
+`sudo linkedin-wordpress-mirror fetch`. It asks the receiver for requested posts,
 gets them from LinkedIn, queues them, and supplies their image URLs.
 
 1. Create another scenario and import `make/fetch.blueprint.json`.
@@ -486,10 +487,9 @@ separate code change.
    failing becomes `failed` and appears with its error under `failed`; a job
    whose image LinkedIn keeps reporting unavailable becomes `blocked` and
    appears under `blocked`. Retry either one with
-   `linkedin-wordpress-mirror retry <urn>` after fixing the cause.
-   `python -m linkedin_mirror status` prints the same counts locally when the
-   environment variables are set.
-   `python -m linkedin_mirror report` counts every post the mirror has seen,
+   `sudo linkedin-wordpress-mirror retry <urn>` after fixing the cause.
+   `sudo linkedin-wordpress-mirror status` prints the same counts locally.
+   `sudo linkedin-wordpress-mirror report` counts every post the mirror has seen,
    grouped by what became of it, and lists why posts were rejected or
    skipped; add `--json` for machine-readable output. Use it to see how much
    of the back catalogue is still missing before you schedule the scenarios.
@@ -535,12 +535,10 @@ real run before relying on a free-plan budget.
 
 ## 6. Fetch one post or compare with WordPress
 
-Use the `mirror_run` helper from section 1 so the command has the worker's
-user, groups and environment:
+Use `sudo` so the command reads the worker's settings, user and groups:
 
 ```sh
-mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror \
-  fetch urn:li:share:1234567890
+sudo linkedin-wordpress-mirror fetch urn:li:share:1234567890
 ```
 
 The command records the request and exits. Run the fetch scenario once in
@@ -552,8 +550,8 @@ command refuses and records nothing.
 To compare the queue with WordPress without changing either side:
 
 ```sh
-mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror reconcile
-mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror reconcile --json
+sudo linkedin-wordpress-mirror reconcile
+sudo linkedin-wordpress-mirror reconcile --json
 ```
 
 It lists missing imports, imports in the trash, WordPress IDs now carrying
@@ -570,6 +568,7 @@ only reads; run `fetch` for a post you want back.
    sudo rm /etc/systemd/system/linkedin-mirror-receiver.service \
      /etc/systemd/system/linkedin-mirror-worker.service \
      /etc/systemd/system/linkedin-mirror-worker.timer
+   sudo rm /usr/local/bin/linkedin-wordpress-mirror
    sudo systemctl daemon-reload
    ```
 
