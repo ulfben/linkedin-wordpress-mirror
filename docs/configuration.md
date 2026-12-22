@@ -21,9 +21,9 @@ that Gunicorn imports, `create_app()`, only reads the environment.
 | `MIRROR_TOKEN` | Yes | None | The bearer token that Make must send to `/prepare`, `/images` and `/status`. The receiver refuses to start if it is shorter than 32 characters. Generate it with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. |
 | `MIRROR_STATE_DIR` | Yes | None | The directory for the queue, the worker lock and temporary image downloads. See [State directory](#state-directory). |
 | `WORDPRESS_PATH` | Yes | None | The WordPress installation root. WP-CLI receives it as `--path`. |
-| `WORDPRESS_AUTHOR_ID` | Yes | None | The numeric ID of an existing WordPress user who becomes the author of each imported draft. |
-| `WORDPRESS_CATEGORY_ID` | No | `0` | A numeric category ID for imported drafts. `0` leaves the category unset. A non-zero value must be an existing category. |
-| `WORDPRESS_TAG_ID` | No | `0` | A numeric tag ID for imported drafts. `0` leaves the tag unset. A non-zero value must be an existing tag. |
+| `WORDPRESS_AUTHOR_ID` | Yes | None | The numeric ID of an existing WordPress user who becomes the author of each imported post. |
+| `WORDPRESS_CATEGORY_ID` | No | `0` | A numeric category ID for imported posts. `0` leaves the category unset. A non-zero value must be an existing category. |
+| `WORDPRESS_TAG_ID` | No | `0` | A numeric tag ID for imported posts. `0` leaves the tag unset. A non-zero value must be an existing tag. |
 | `WP_CLI` | No | `wp` | The WP-CLI executable. Set an absolute path if the service user's `PATH` does not contain `wp`. |
 | `OMIT_TRAILING_PERSON_TAGS` | No | `true` | When true, a standalone final paragraph that contains only person mentions is omitted. Only the value `false` (case does not matter) keeps those paragraphs. Any other value is treated as true. |
 | `MIRROR_USER` | No | `linkedin-mirror` | The service account a command run with `sudo` becomes before it does any work. An unknown user, or one with user ID `0`, is refused. |
@@ -118,7 +118,7 @@ sudo linkedin-wordpress-mirror retry --all
 Retrying resets the attempt and image-unavailable counters and clears the error.
 
 To fetch one post again, including a post LinkedIn rejected earlier or an
-imported draft that was deleted or moved to the trash, use `fetch`. In the
+imported post that was deleted or moved to the trash, use `fetch`. In the
 example deployment the command reads the worker settings and adopts the
 worker's groups:
 
@@ -144,8 +144,8 @@ It lists imported posts that are missing from WordPress or in its trash,
 imported posts whose WordPress ID now belongs to another `_linkedin_mirror_source`,
 and finished imports in WordPress that the queue does not know. Each group
 names the URNs, their WordPress IDs and what to do next. `fetch` brings a
-missing or trashed import back as a new draft. Reconcile never applies a
-change: an editor may have deleted a draft on purpose.
+missing or trashed import back as a new Pending Review post. Reconcile never
+applies a change: an editor may have deleted an imported post on purpose.
 
 Back up `queue.sqlite3` if you want to keep the record of imported posts.
 Deleting the state directory makes the importer forget which posts and

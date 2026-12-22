@@ -11,7 +11,7 @@ An organisation's own copy of what it has posted on LinkedIn, on a website it
 controls. These decisions follow from that, and new work is measured against
 them:
 
-- **A person publishes.** Everything arrives as a draft.
+- **A person publishes.** Everything waits for review.
 - **An editor's work is never overwritten.** The importer only finishes a
   draft it can prove it started.
 - **Nothing goes missing in silence.** A post that can't be imported is
@@ -92,6 +92,9 @@ makes these rules matter more:
       reads the service settings, adopts the worker's user and groups, and
       gives up root before doing any work.
       [#63](https://github.com/ulfben/linkedin-wordpress-mirror/pull/63)
+- [x] **Imports wait for review.** Finished imports become Pending Review
+      posts, so bulk publishing keeps their original dates.
+      [#65](https://github.com/ulfben/linkedin-wordpress-mirror/pull/65)
 - [ ] **A trial on our own site.** The version to be released first imports
       real posts there for several nights.
 - [ ] **A tagged release.** A changelog, and install and upgrade instructions

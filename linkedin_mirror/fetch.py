@@ -28,7 +28,7 @@ def fetch_post(queue: Queue, wordpress: WordPress, urn: str) -> FetchResult:
         if state in ("failed", "blocked"):
             return FetchResult(
                 False,
-                f"Cannot fetch {urn}: its job is {state}; run `linkedin-wordpress-mirror retry {urn}` first.",
+                f"Cannot fetch {urn}: its job is {state}; run `sudo linkedin-wordpress-mirror retry {urn}` first.",
             )
         if state == "imported":
             wp_id = job["wp_id"]

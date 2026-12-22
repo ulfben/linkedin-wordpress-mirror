@@ -90,17 +90,17 @@ def format_report(report: dict) -> str:
         (
             "missing",
             "Missing from WordPress",
-            "Run `linkedin-wordpress-mirror fetch <urn>` to bring a missing post back.",
+            "Run `sudo linkedin-wordpress-mirror fetch <urn>` to bring a missing post back.",
         ),
         (
             "in_trash",
             "In the WordPress trash",
-            "Run `linkedin-wordpress-mirror fetch <urn>` if the post should come back as a new draft.",
+            "Run `sudo linkedin-wordpress-mirror fetch <urn>` if the post should come back for review.",
         ),
         (
             "reassigned",
             "WordPress ID now belongs to another source",
-            "Inspect the post in WordPress. Run `linkedin-wordpress-mirror fetch <urn>` to bring the original back.",
+            "Inspect it in WordPress. Run `sudo linkedin-wordpress-mirror fetch <urn>` to bring the original back.",
         ),
         (
             "unknown_imports",

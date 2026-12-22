@@ -29,7 +29,6 @@ mypy linkedin_mirror
 bandit -q -c pyproject.toml -r linkedin_mirror
 python make/build_blueprints.py && git diff --exit-code -- make
 php -l linkedin_mirror/wordpress.php
-php -l wordpress-plugin/linkedin-mirror-dates.php && php tests/test_wordpress_dates.php
 ```
 
 The unit tests also run the adapter tests when `php` is on `PATH`; without
@@ -37,8 +36,6 @@ it they are skipped. With Docker:
 
 ```sh
 docker run --rm -v "$PWD:/work" -w /work php:8.3-cli php -l linkedin_mirror/wordpress.php
-docker run --rm -v "$PWD:/work" -w /work php:8.3-cli php -l wordpress-plugin/linkedin-mirror-dates.php
-docker run --rm -v "$PWD:/work" -w /work php:8.3-cli php tests/test_wordpress_dates.php
 ```
 
 To run the adapter unit tests with PHP from Docker, put a small wrapper
@@ -56,6 +53,18 @@ against a disposable WordPress installation. The module needs a WordPress
 path in `WORDPRESS_TEST_PATH` and a working `wp` command. Without both it
 skips with that message, so the normal unit-test command keeps working on a
 machine without WordPress.
+
+The same integration tests also run every week on a schedule against the
+latest WordPress release and against the coming version: the newest release
+candidate or beta when one exists, otherwise the nightly build. A failure
+against the coming version is reported by the scheduled run without blocking
+pull requests. GitHub turns scheduled runs off after 60 days without activity
+in the repository; turn them back on, or start a run by hand, from the Actions
+tab.
+
+The date tests call WordPress's own `bulk_edit_posts()` as an administrator,
+without any date-preservation plugin installed; they prove
+that bulk-publishing a Pending Review post keeps its original dates.
 
 The `wordpress` job also sets `WORDPRESS_TEST_REQUIRED=1`. With that
 variable set, a missing WordPress fails the run instead of skipping it, so
@@ -75,8 +84,8 @@ reuse the Docker layer cache. The container is removed when it exits.
 
 The module also installs a test mu-plugin that registers `[gallery]`. It
 checks that imported text and link addresses cannot invoke that shortcode,
-as well as draft creation, media reuse, duplicate lookup and attachment
-identity.
+as well as imports that end in Pending Review, media reuse, duplicate lookup
+and attachment identity.
 
 ## Pull requests
 

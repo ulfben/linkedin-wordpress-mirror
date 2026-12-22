@@ -1,6 +1,6 @@
 # Deployment
 
-The following configuration is a starting point for integration testing. Use a dedicated test installation or keep imports as drafts.
+The following configuration is a starting point for integration testing. Use a dedicated test installation or keep imports in Pending Review.
 
 ## 1. Prepare the host
 
@@ -297,7 +297,7 @@ The worker takes an exclusive Linux file lock to prevent overlapping runs,
 retries jobs whose metadata is still available, and leaves pending jobs
 available for the recovery scenario. If WP-CLI fails, inspect the service
 logs and the `jobs.error` field in the SQLite database. The worker records
-attachments before creating a draft and looks up existing WordPress objects
+attachments before creating the post and looks up existing WordPress objects
 on retry.
 
 Check the services with:
@@ -360,16 +360,25 @@ the current version opens without any schema change. See
 [Configuration](configuration.md#upgrading-the-queue) for the upgrade and
 rollback procedure.
 
-### Preserve dates when publishing drafts
+### Upgrade existing imports
 
-WordPress bulk publishing resets the publication dates of drafts. The recommended [LinkedIn Mirror Dates plugin](../wordpress-plugin/linkedin-mirror-dates.php) preserves the saved historical date when a completed imported draft is first published, including through bulk edit. Install the PHP file in the site's plugins directory and activate it:
+Earlier versions saved finished imports as WordPress drafts and shipped a
+companion date-preservation plugin. New imports are saved in Pending Review
+and no longer need the plugin. Existing drafts are not changed automatically,
+because an editor may be working on them.
+
+Before deactivating and deleting the plugin, publish the finished drafts, or
+bulk-edit them to **Pending Review** from **Posts → Drafts**. WordPress resets a
+Draft's date when it is bulk-published, so publish or convert finished drafts
+before removing the plugin.
+
+Then deactivate and delete the `linkedin-mirror-dates` plugin, from the
+**Plugins** screen or with WP-CLI in the WordPress installation:
 
 ```sh
-cp wordpress-plugin/linkedin-mirror-dates.php /var/www/example/public_html/wp-content/plugins/
-wp --path=/var/www/example/public_html plugin activate linkedin-mirror-dates
+wp plugin deactivate linkedin-mirror-dates
+wp plugin delete linkedin-mirror-dates
 ```
-
-The plugin preserves dates on imports pending review too. If you want to use a different historical date, save that date on the draft before publishing. Other posts and subsequent edits to published imports retain normal WordPress behavior.
 
 ## 3. Set up Make
 
@@ -416,7 +425,7 @@ contains a secret: don't export, share or screenshot it.
 
 Each run watches for up to 20 posts, fetches them from LinkedIn, sends them
 to the receiver, and then sends download addresses for any images. The
-worker downloads the images and creates the drafts.
+worker downloads the images and creates the posts in Pending Review.
 
 ### Import the recovery scenario
 
@@ -483,18 +492,25 @@ separate code change.
 
    The response counts jobs by state under `counts`. A post with images stays
    `pending` until `/images` has supplied URLs, then becomes `ready`. The
-   worker changes it to `imported` after creating the draft. A job that keeps
-   failing becomes `failed` and appears with its error under `failed`; a job
-   whose image LinkedIn keeps reporting unavailable becomes `blocked` and
-   appears under `blocked`. Retry either one with
+   worker changes it to `imported` after creating the post in Pending Review.
+   A job that keeps failing becomes `failed` and appears with its error under
+   `failed`; a job whose image LinkedIn keeps reporting unavailable becomes
+   `blocked` and appears under `blocked`. Retry either one with
    `sudo linkedin-wordpress-mirror retry <urn>` after fixing the cause.
    `sudo linkedin-wordpress-mirror status` prints the same counts locally.
-   `sudo linkedin-wordpress-mirror report` counts every post the mirror has seen,
-   grouped by what became of it, and lists why posts were rejected or
+   `sudo linkedin-wordpress-mirror report` counts every post the mirror has
+   seen, grouped by what became of it, and lists why posts were rejected or
    skipped; add `--json` for machine-readable output. Use it to see how much
    of the back catalogue is still missing before you schedule the scenarios.
-5. Open the draft in WordPress. Check its title, publication date, text,
-   links, image order and featured image against the original post.
+5. Open the new post under **Posts → Pending** in WordPress. Check its title,
+   publication date, text, links, image order and featured image against the
+   original post.
+
+Imports are saved in **Pending Review**, not **Draft**, so their original dates
+survive bulk publishing. WordPress resets a Draft's date to the current time
+when an editor bulk-publishes it, but keeps a Pending Review post's date.
+Changing an import back to Draft and then bulk-publishing it resets its date.
+Some sites and plugins send an email for every post that enters Pending Review.
 
 If the first run fails, see [Troubleshooting](troubleshooting.md) before
 changing the scenario.
@@ -505,10 +521,11 @@ With **Limit** still at `1` or a few posts, run the acquisition scenario a
 few times and check:
 
 - **Different kinds of posts:** a text-only post, a post with one image and a
-  post with several images each become one draft, with the right title, date,
-  text, links, image order and featured image. Reshares are skipped.
+  post with several images each become one post under **Posts → Pending**, with
+  the right title, date, text, links, image order and featured image. Reshares
+  are skipped.
 - **Running again is safe:** running the scenario again creates no new
-  drafts and no duplicate images.
+  posts and no duplicate images.
 - **Recovery:** running the recovery scenario when nothing is waiting does
   nothing; its first module's response has an empty `image_batches`.
 - **Fetch:** running the fetch scenario when nothing was requested does
@@ -542,10 +559,10 @@ sudo linkedin-wordpress-mirror fetch urn:li:share:1234567890
 ```
 
 The command records the request and exits. Run the fetch scenario once in
-Make. If the post was imported and its WordPress draft is gone or in the
-trash, the scenario queues a fresh draft and reuses any images already in the
-Media Library. If WordPress cannot be asked about an existing import, the
-command refuses and records nothing.
+Make. If the post was imported and its WordPress post is gone or in the trash,
+the scenario queues a fresh post in Pending Review and reuses any images
+already in the Media Library. If WordPress cannot be asked about an existing
+import, the command refuses and records nothing.
 
 To compare the queue with WordPress without changing either side:
 
@@ -572,19 +589,13 @@ only reads; run `fetch` for a post you want back.
    sudo systemctl daemon-reload
    ```
 
-2. Deactivate the dates plugin if it is installed:
-
-   ```sh
-   wp --path=/var/www/example/public_html plugin deactivate linkedin-mirror-dates
-   ```
-
-3. Decide what to keep. The imported drafts and media are ordinary WordPress
+2. Decide what to keep. The imported posts and media are ordinary WordPress
    content and are not removed by the importer. The state directory holds the
    queue history; deleting it makes the importer forget which posts and
    attachments it has already created. The environment file holds the bridge
    token.
 
-4. Remove the files and the service user when you no longer need them:
+3. Remove the files and the service user when you no longer need them:
 
    ```sh
    sudo rm -r /opt/linkedin-mirror /var/lib/linkedin-mirror \
@@ -592,4 +603,4 @@ only reads; run `fetch` for a post you want back.
    sudo userdel linkedin-mirror
    ```
 
-5. Delete the three Make scenarios and their LinkedIn connection.
+4. Delete the three Make scenarios and their LinkedIn connection.

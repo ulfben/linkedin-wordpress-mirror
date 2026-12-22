@@ -44,9 +44,6 @@ packages = ["linkedin_mirror"]
 [tool.setuptools.package-data]
 linkedin_mirror = ["wordpress.php"]
 
-[tool.setuptools.data-files]
-"share/linkedin-wordpress-mirror" = ["wordpress-plugin/linkedin-mirror-dates.php"]
-
 [tool.ruff]
 target-version = "py311"
 line-length = 120
