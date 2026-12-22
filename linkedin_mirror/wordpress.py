@@ -58,6 +58,10 @@ class WordPress:
         response = self.call("find_post", urn=post.urn, slug=post.slug)
         return int(response["id"]) if response.get("complete") else None
 
+    def doctor(self) -> dict:
+        """Read the configured author, category, tag and uploads directory."""
+        return self.call("doctor", author=self.author, category=self.category, tag=self.tag)
+
     def find_image(self, post: Post, image: ImageRef, position: int) -> Attachment | None:
         response = self.call("find_image", post_urn=post.urn, image_urn=image.urn, position=position)
         return self.attachment(image, response) if response.get("id") else None

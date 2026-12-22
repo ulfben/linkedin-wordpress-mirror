@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 from wsgiref.simple_server import make_server
 
+from . import doctor
 from .model import ORGANIZATION_URN
 from .queue import Queue
 from .wordpress import WordPress
@@ -27,6 +28,18 @@ def configured_queue() -> Queue:
     if not ORGANIZATION_URN.fullmatch(organization):
         raise ValueError("LINKEDIN_ORGANIZATION_URN must be an organization URN")
     return Queue(Path(required("MIRROR_STATE_DIR")) / "queue.sqlite3", organization)
+
+
+def print_report(report: dict) -> None:
+    print(f"Seen posts: {report['total']}")
+    for name in ("imported", "failed", "blocked", "pending", "processing", "rejected", "skipped"):
+        print(f"  {name:<10} {report[name]}")
+    for outcome, title in (("rejected", "Rejected reasons"), ("skipped", "Skipped reasons")):
+        rows = [row for row in report["reasons"] if row["outcome"] == outcome]
+        if rows:
+            print(f"\n{title}:")
+            for row in rows:
+                print(f"  {row['count']:>3}  {row['reason']}")
 
 
 def build_app(queue: Queue, token: str):
@@ -88,6 +101,21 @@ def create_app():
     return build_app(configured_queue(), required("MIRROR_TOKEN"))
 
 
+def configured_wordpress() -> WordPress:
+    return WordPress(
+        os.environ.get("WORDPRESS_PATH", ""),
+        _environment_id("WORDPRESS_AUTHOR_ID"),
+        _environment_id("WORDPRESS_CATEGORY_ID"),
+        _environment_id("WORDPRESS_TAG_ID"),
+        os.environ.get("WP_CLI", "wp"),
+    )
+
+
+def _environment_id(name: str) -> int:
+    value = os.environ.get(name, "")
+    return int(value) if value.isdigit() else 0
+
+
 def run_worker(queue):
     # Production runs on Linux. flock ensures a second timer invocation cannot
     # reset a still-running job or race a WordPress side effect.
@@ -112,13 +140,23 @@ def run_worker(queue):
             pass
 
 
-def main():
+def run_doctor() -> int:
+    report = doctor.run(dict(os.environ), configured_wordpress())
+    for check in report.checks:
+        print(f"{'ok  ' if check.ok else 'FAIL'} {check.name}: {check.detail}")
+    return 0 if report.ok else 1
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(description="LinkedIn to WordPress mirror")
-    parser.add_argument("command", choices=("serve", "work", "status", "retry"))
+    parser.add_argument("command", choices=("serve", "work", "status", "retry", "doctor", "report"))
     parser.add_argument("urn", nargs="?", help="LinkedIn post URN for retry")
     parser.add_argument("--all", action="store_true", dest="all_jobs", help="Retry every failed job")
+    parser.add_argument("--json", action="store_true", help="Print the report as JSON")
     parser.add_argument("--port", type=int, default=8765, help="Development server port")
     args = parser.parse_args()
+    if args.command == "doctor":
+        return run_doctor()
     if args.command == "serve":
         with make_server("127.0.0.1", args.port, create_app()) as server:
             server.serve_forever()
@@ -132,9 +170,16 @@ def main():
         except ValueError as exc:
             parser.error(str(exc))
         print(f"Retried {count} job(s)")
+    elif args.command == "report":
+        report = configured_queue().report()
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print_report(report)
     else:
         print(json.dumps(configured_queue().status(), indent=2))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
