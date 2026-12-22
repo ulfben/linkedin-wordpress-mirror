@@ -3,38 +3,30 @@
   "flow": [
     {
       "id": 1,
-      "module": "http:ActionSendData",
-      "version": 3,
+      "module": "http:MakeRequest",
+      "version": 4,
       "parameters": {
-        "handleErrors": true,
-        "useNewZLibDeCompress": true
+        "authenticationType": "noAuth",
+        "tlsType": ""
       },
       "mapper": {
         "url": "https://example.invalid/linkedin-mirror/prepare",
         "method": "post",
-        "bodyType": "raw",
-        "contentType": "application/json",
-        "data": "{\"results\":{}}",
         "headers": [
           {
             "name": "Authorization",
             "value": "Bearer REPLACE_WITH_MIRROR_TOKEN"
           }
         ],
-        "qs": [],
+        "contentType": "json",
+        "inputMethod": "jsonString",
+        "jsonStringBodyContent": "{\"results\":{}}",
         "parseResponse": true,
+        "stopOnHttpError": true,
         "timeout": 60,
-        "gzip": true,
-        "rejectUnauthorized": true,
-        "followRedirect": false,
-        "followAllRedirects": false,
+        "allowRedirects": false,
         "shareCookies": false,
-        "serializeUrl": false,
-        "useQuerystring": false,
-        "useMtls": false,
-        "authUser": "",
-        "authPass": "",
-        "ca": ""
+        "requestCompressedContent": true
       },
       "metadata": {
         "designer": {
@@ -136,38 +128,30 @@
     },
     {
       "id": 6,
-      "module": "http:ActionSendData",
-      "version": 3,
+      "module": "http:MakeRequest",
+      "version": 4,
       "parameters": {
-        "handleErrors": true,
-        "useNewZLibDeCompress": true
+        "authenticationType": "noAuth",
+        "tlsType": ""
       },
       "mapper": {
         "url": "https://example.invalid/linkedin-mirror/prepare",
         "method": "post",
-        "bodyType": "raw",
-        "contentType": "application/json",
-        "data": "{\"requested_ids\":{{5.json}},\"response\":{{4.json}}}",
         "headers": [
           {
             "name": "Authorization",
             "value": "Bearer REPLACE_WITH_MIRROR_TOKEN"
           }
         ],
-        "qs": [],
+        "contentType": "json",
+        "inputMethod": "jsonString",
+        "jsonStringBodyContent": "{\"requested_ids\":{{5.json}},\"response\":{{4.json}}}",
         "parseResponse": true,
+        "stopOnHttpError": true,
         "timeout": 60,
-        "gzip": true,
-        "rejectUnauthorized": true,
-        "followRedirect": false,
-        "followAllRedirects": false,
+        "allowRedirects": false,
         "shareCookies": false,
-        "serializeUrl": false,
-        "useQuerystring": false,
-        "useMtls": false,
-        "authUser": "",
-        "authPass": "",
-        "ca": ""
+        "requestCompressedContent": true
       },
       "metadata": {
         "designer": {
@@ -251,38 +235,30 @@
     },
     {
       "id": 10,
-      "module": "http:ActionSendData",
-      "version": 3,
+      "module": "http:MakeRequest",
+      "version": 4,
       "parameters": {
-        "handleErrors": true,
-        "useNewZLibDeCompress": true
+        "authenticationType": "noAuth",
+        "tlsType": ""
       },
       "mapper": {
         "url": "https://example.invalid/linkedin-mirror/images",
         "method": "post",
-        "bodyType": "raw",
-        "contentType": "application/json",
-        "data": "{{9.json}}",
         "headers": [
           {
             "name": "Authorization",
             "value": "Bearer REPLACE_WITH_MIRROR_TOKEN"
           }
         ],
-        "qs": [],
+        "contentType": "json",
+        "inputMethod": "jsonString",
+        "jsonStringBodyContent": "{{9.json}}",
         "parseResponse": true,
+        "stopOnHttpError": true,
         "timeout": 60,
-        "gzip": true,
-        "rejectUnauthorized": true,
-        "followRedirect": false,
-        "followAllRedirects": false,
+        "allowRedirects": false,
         "shareCookies": false,
-        "serializeUrl": false,
-        "useQuerystring": false,
-        "useMtls": false,
-        "authUser": "",
-        "authPass": "",
-        "ca": ""
+        "requestCompressedContent": true
       },
       "metadata": {
         "designer": {

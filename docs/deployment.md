@@ -353,6 +353,11 @@ sudo systemctl start linkedin-mirror-worker.timer
 
 Check `/status` after the restart, then let the timer run the worker again.
 
+An upgrade doesn't change the scenarios you've already imported into Make. If
+Make marks their HTTP modules as legacy, they keep working. To replace them,
+import the current blueprints as new scenarios, test each with **Run once**,
+and only then switch off the old ones.
+
 The queue applies ordered schema migrations when it is first opened after an
 upgrade. Back up `queue.sqlite3` before starting the new version; if a
 migration fails, the previous schema and its rows remain. A queue already at
