@@ -42,6 +42,7 @@ class BlueprintTests(unittest.TestCase):
         self.assertEqual(flow[2]["mapper"]["qs"], [{"key": "ids", "value": "{{2.ids_query}}"}])
         self.assertEqual(flow[3]["module"], "json:TransformToJSON")
         self.assertEqual(flow[4]["mapper"]["object"], "{{2.ids}}")
-        self.assertEqual(flow[5]["mapper"]["jsonStringBodyContent"], '{"requested_ids":{{5.json}},"response":{{4.json}}}')
+        body = flow[5]["mapper"]["jsonStringBodyContent"]
+        self.assertEqual(body, '{"requested_ids":{{5.json}},"response":{{4.json}}}')
         self.assertEqual(flow[6]["mapper"]["array"], "{{6.data.image_batches}}")
         self.assertEqual(flow[7]["mapper"]["qs"], [{"key": "ids", "value": "{{7.ids_query}}"}])
