@@ -186,7 +186,7 @@ function lm_create_draft($input) {
     ];
     if ($existing['id']) {
         // Keep the existing row; its placeholder (or, from an older version,
-        // its final slug) is replaced when the draft is marked complete.
+        // its final slug) is cleared when the draft is marked complete.
         $data['ID'] = $existing['id'];
         unset($data['post_name']);
     }
@@ -223,11 +223,12 @@ function lm_create_draft($input) {
     if ((int) get_post_thumbnail_id($id) !== $featured) {
         lm_fail('Could not set WordPress featured image');
     }
-    // The final slug is only assigned when the draft is finished, so a draft
-    // found by its real slug cannot be mistaken for unfinished importer work.
+    // Clear the placeholder in the same update that marks the draft finished.
+    // An empty slug lets WordPress generate the permalink from the final title
+    // when the draft is published.
     $done = wp_update_post(wp_slash([
         'ID' => (int) $id,
-        'post_name' => $input['slug'],
+        'post_name' => '',
         'meta_input' => ['_linkedin_mirror_complete' => '1'],
     ]), true);
     if (is_wp_error($done) || !$done || get_post_meta($id, '_linkedin_mirror_complete', true) !== '1') {

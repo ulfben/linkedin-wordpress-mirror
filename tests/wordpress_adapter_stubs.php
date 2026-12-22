@@ -138,13 +138,13 @@ function wp_insert_post($postarr, $error) {
 
 function wp_update_post($postarr, $wp_error) {
     global $test_complete, $test_post_name;
-    if (($postarr['ID'] ?? null) !== 42 || ($postarr['post_name'] ?? null) !== TEST_LEGACY_SLUG) {
-        throw new RuntimeException('Completing a draft must assign its final slug.');
+    if (($postarr['ID'] ?? null) !== 42 || ($postarr['post_name'] ?? null) !== '') {
+        throw new RuntimeException('Completing a draft must leave the slug empty for WordPress to generate.');
     }
     if (($postarr['meta_input']['_linkedin_mirror_complete'] ?? null) !== '1') {
         throw new RuntimeException('Completing a draft must write the completion marker.');
     }
-    $test_post_name = TEST_LEGACY_SLUG;
+    $test_post_name = '';
     $test_complete = '1';
     return 42;
 }

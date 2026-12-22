@@ -147,6 +147,7 @@ class WordPressIntegrationTests(unittest.TestCase):
             self.wp("post", "meta", "get", str(draft_id), "_linkedin_mirror_source").stdout.strip(), self.urn
         )
         self.assertEqual(self.wp("post", "meta", "get", str(draft_id), "_linkedin_mirror_complete").stdout.strip(), "1")
+        self.assertEqual(self.field(draft_id, "post_name"), "")
         self.assertEqual(self.adapter.find_post(post), draft_id)
         self.assertEqual(self.adapter.import_image(post, image, 1, self.fixture_copy(), "png").id, attachment.id)
         count = self.wp(
@@ -164,6 +165,16 @@ class WordPressIntegrationTests(unittest.TestCase):
         rendered = self.wp("eval", f"echo do_shortcode(get_post_field('post_content', {draft_id}));")
         self.assertNotIn(GALLERY_MARKER, rendered.stdout)
         self.assertIn("&#91;gallery&#93;", rendered.stdout)
+
+    def test_published_import_gets_its_permalink_from_the_title(self):
+        title = f"Readable title {self.suffix}"
+        post = self.make_post(title)
+        _, content, featured = render_post(post, [])
+        draft_id = self.adapter.create_draft(post, title, content, featured)
+        self.created_posts.append(draft_id)
+        self.wp("post", "update", str(draft_id), "--post_status=publish")
+        self.assertEqual(self.field(draft_id, "post_name"), f"readable-title-{self.suffix}")
+        self.assertEqual(self.adapter.find_post(post), draft_id)
 
     def test_interrupted_insert_is_completed_on_the_next_run(self):
         image = ImageRef(f"urn:li:image:Repair{self.suffix}", "Tiny fixture")
@@ -186,7 +197,7 @@ class WordPressIntegrationTests(unittest.TestCase):
 
         self.assertEqual(repaired_id, draft_id)
         self.assertEqual(self.field(repaired_id, "post_title"), title)
-        self.assertEqual(self.field(repaired_id, "post_name"), post.slug)
+        self.assertEqual(self.field(repaired_id, "post_name"), "")
         self.assertEqual(self.term_ids(repaired_id, "category"), {self.category})
         self.assertEqual(self.term_ids(repaired_id, "post_tag"), {self.tag})
         self.assertEqual(int(self.wp("post", "meta", "get", str(repaired_id), "_thumbnail_id").stdout), attachment.id)
