@@ -11,13 +11,25 @@ curl --fail --silent --show-error \
 ```
 
 `/status` returns the job counts under `counts`: `pending`, `ready`,
-`processing`, `imported`, `failed` and `blocked`. It also lists each failed
+`processing`, `imported`, `failed` and `blocked`. Every job still waiting is
+under `pending`, one entry per job with its URN, current `state`, attempt
+count, last `error`, next `retry_at` (ISO 8601 in UTC, or `null`) and
+`waiting_images`, the image URNs whose signed URLs are still missing. A
+text-only job keeps the state `ready` while it waits for a retry time, so
+read `retry_at` to see why it has not been claimed. It also lists each failed
 or blocked job, with its URN, attempt count and error, under `failed` and
 `blocked`. Posts LinkedIn rejected are under `rejected`, each with its URN,
 the reason and how many times it was seen; a post LinkedIn reports as
 deleted (status 404) is not recorded there.
 `python -m linkedin_mirror status` prints the same response locally when the
 environment variables are set.
+
+To see how complete the archive is rather than what is waiting right now, run
+`python -m linkedin_mirror report`. It counts every post the mirror has seen
+— imported, waiting, failed, blocked, rejected or skipped — and lists the
+rejection and skip reasons with their counts. Add `--json` for
+machine-readable output. A post LinkedIn reports as deleted (status 404) is
+not counted: nothing says it still exists.
 
 ## The bridge returns 401 Unauthorized
 
@@ -74,6 +86,9 @@ job yet.
   have expired becomes `pending` again.
 - Check the timer: `systemctl status linkedin-mirror-worker.timer`. Run one
   worker pass with `sudo systemctl start linkedin-mirror-worker.service`.
+- `/status` shows each waiting job under `pending`: `waiting_images` lists
+  the images whose URLs are still missing, and `retry_at` says when the
+  worker may try the job again.
 - Check the worker log for `Import of <urn> failed: <operation>: <Exception>:
   <message>`. The same text is stored in `jobs.error`; signed URLs and bearer
   tokens are redacted.
@@ -95,6 +110,42 @@ job yet.
 If the worker exits at once, check `worker.lock` in the state directory and
 whether another worker still holds it. Do not delete the lock file while a
 worker is running.
+
+## `doctor` reports FAIL
+
+`linkedin-wordpress-mirror doctor` prints one `ok` or `FAIL` line per check
+and exits non-zero if any check fails. It only reads; running it does not
+create or change the queue. The check names are stable:
+
+- **organization URN** — set `LINKEDIN_ORGANIZATION_URN` to a value such as
+  `urn:li:organization:123456`.
+- **receiver token** — set `MIRROR_TOKEN` to a random secret of at least 32
+  characters. The receiver uses the same minimum.
+- **state directory** — `MIRROR_STATE_DIR` must exist, be writable and
+  executable by the service user, and have mode `0700`. `doctor` never
+  creates it. Create it as described in
+  [Deployment](deployment.md#create-the-service-user-and-directories).
+- **queue database** — if `queue.sqlite3` exists, it must be readable by the
+  service user, have mode `0600`, and not come from a newer version of the
+  program. An older schema is reported as `ok`; the next start upgrades it.
+  A missing database is also `ok`; the first batch creates it.
+- **WP-CLI** — `WP_CLI` (or `wp` on `PATH`) must run `wp --info`. Check the
+  path and that the service user may execute it.
+- **WordPress** — `WORDPRESS_PATH` must be a directory, and `wp --path=...`
+  `core is-installed` must succeed. The same line also checks that
+  `WORDPRESS_AUTHOR_ID` is a positive number naming an existing user, that a
+  non-zero `WORDPRESS_CATEGORY_ID` or `WORDPRESS_TAG_ID` names an existing
+  term, and that `wp-content/uploads` is writable. A category or tag ID of
+  zero is skipped.
+
+Run it with the same environment and user as the service. In the example
+deployment that is:
+
+```sh
+sudo -u linkedin-mirror -H bash -c \
+  'set -a; . /etc/linkedin-mirror/environment; set +a;
+   /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor'
+```
 
 ## Link titles are missing
 
