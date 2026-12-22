@@ -445,12 +445,16 @@ class Queue:
             for urn, status in parsed.transient:
                 self._defer_for_transient_image(db, urn, status, now)
             self._refresh(db, now)
-            self._clear_image_deferrals(db, now)
+            self._clear_image_deferrals(db)
         return {
             "supplied_references": supplied,
             "unavailable_images": parsed.unavailable_count + parsed.error_count,
             "rejected": parsed.rejected,
         }
+
+    # Matches the error written by _defer_for_transient_image. A job's own import
+    # failure never matches, so its error and backoff are left alone.
+    IMAGE_DEFERRAL = "image: % is temporarily unavailable (LinkedIn status %"
 
     @staticmethod
     def _defer_for_transient_image(db: sqlite3.Connection, urn: str, status: object, now: int):
@@ -459,26 +463,28 @@ class Queue:
         )
         db.execute(
             """
-            UPDATE jobs SET error=?, retry_at=MAX(retry_at, ?)
+            UPDATE jobs SET
+                error=CASE WHEN error IS NULL OR error LIKE ? THEN ? ELSE error END,
+                retry_at=MAX(retry_at, ?)
             WHERE state IN ('pending','ready') AND urn IN (
                 SELECT post_urn FROM images
                 WHERE urn=? AND attachment_id IS NULL AND url IS NULL
             )
         """,
-            (reason, now + RETRY_BASE, urn),
+            (Queue.IMAGE_DEFERRAL, reason, now + RETRY_BASE, urn),
         )
 
     @staticmethod
-    def _clear_image_deferrals(db: sqlite3.Connection, now: int):
+    def _clear_image_deferrals(db: sqlite3.Connection):
         db.execute(
             """
             UPDATE jobs SET error=NULL, retry_at=0
-            WHERE state='ready' AND retry_at>? AND NOT EXISTS (
+            WHERE state='ready' AND error LIKE ? AND NOT EXISTS (
                 SELECT 1 FROM images
                 WHERE post_urn=jobs.urn AND attachment_id IS NULL AND url IS NULL
             )
         """,
-            (now,),
+            (Queue.IMAGE_DEFERRAL,),
         )
 
     @staticmethod

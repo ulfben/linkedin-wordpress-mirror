@@ -681,6 +681,21 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(job["retry_at"], 0)
         self.assertIsNotNone(self.queue.claim())
 
+    def test_image_responses_leave_a_failed_import_waiting_for_its_retry(self):
+        later = int(time.time()) + 3600
+        failure = "create draft: WordPress is down"
+        for images in ((), (IMAGE,)):
+            with self.subTest(images=images):
+                queue = Queue(self.root / f"failed-{len(images)}.sqlite3", ORG)
+                queue.prepare(batch(raw_post(images=images)))
+                with queue.connect() as db:
+                    db.execute("UPDATE jobs SET attempts=2, error=?, retry_at=?", (failure, later))
+                queue.supply_images({"results": {IMAGE: {"id": IMAGE, "status": 503}}})
+                queue.supply_images(image_batch(IMAGE))
+                with queue.connect() as db:
+                    job = dict(db.execute("SELECT state, attempts, error, retry_at FROM jobs").fetchone())
+                self.assertEqual(job, {"state": "ready", "attempts": 2, "error": failure, "retry_at": later})
+
     def test_transient_image_error_map_statuses_do_not_block(self):
         for status in (429, 503, None):
             with self.subTest(status=status):
