@@ -97,9 +97,6 @@ jobs:
           curl -fsSL -o /tmp/wp-cli.phar https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
           sudo install -m 0755 /tmp/wp-cli.phar /usr/local/bin/wp
           wp --info
-      - run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e .
       - name: Install the command on the path
         run: |
           python -m pip wheel --no-deps --wheel-dir /tmp/linkedin-mirror-wheel .
