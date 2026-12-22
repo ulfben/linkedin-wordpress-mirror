@@ -4,13 +4,16 @@ import json
 import logging
 import os
 import sqlite3
+import sys
 from pathlib import Path
 from wsgiref.simple_server import make_server
 
 from . import doctor
+from .fetch import fetch_post
 from .model import ORGANIZATION_URN
 from .queue import Queue, ValidationError
-from .wordpress import WordPress
+from .reconcile import compare, format_report
+from .wordpress import WordPress, WordPressError
 from .worker import process_one
 
 logger = logging.getLogger(__name__)
@@ -152,10 +155,12 @@ def run_doctor() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="LinkedIn to WordPress mirror")
-    parser.add_argument("command", choices=("serve", "work", "status", "retry", "doctor", "report"))
-    parser.add_argument("urn", nargs="?", help="LinkedIn post URN for retry")
+    parser.add_argument(
+        "command", choices=("serve", "work", "status", "retry", "fetch", "reconcile", "doctor", "report")
+    )
+    parser.add_argument("urn", nargs="?", help="LinkedIn post URN for retry or fetch")
     parser.add_argument("--all", action="store_true", dest="all_jobs", help="Retry every failed job")
-    parser.add_argument("--json", action="store_true", help="Print the report as JSON")
+    parser.add_argument("--json", action="store_true", help="Print the report or reconciliation as JSON")
     parser.add_argument("--port", type=int, default=8765, help="Development server port")
     args = parser.parse_args()
     if args.command == "doctor":
@@ -173,6 +178,29 @@ def main() -> int:
         except ValueError as exc:
             parser.error(str(exc))
         print(f"Retried {count} job(s)")
+    elif args.command == "fetch":
+        if not args.urn:
+            parser.error("give one LinkedIn post URN to fetch")
+        try:
+            result = fetch_post(configured_queue(), configured_wordpress(), args.urn)
+        except ValueError as exc:
+            parser.error(str(exc))
+        except WordPressError as exc:
+            print(f"Cannot fetch {args.urn}: {exc}", file=sys.stderr)
+            return 1
+        print(result.message, file=sys.stdout if result.ok else sys.stderr)
+        return 0 if result.ok else 1
+    elif args.command == "reconcile":
+        try:
+            report = compare(configured_queue(), configured_wordpress())
+        except (ValueError, sqlite3.Error, RuntimeError) as exc:
+            print(f"Cannot compare the queue with WordPress: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            print(format_report(report))
+        return 0
     elif args.command == "report":
         report = configured_queue().report()
         if args.json:

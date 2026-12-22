@@ -69,10 +69,10 @@ class DoctorTests(unittest.TestCase):
     def check(self, report, name):
         return next(check for check in report.checks if check.name == name)
 
-    def queue_file(self, version=4):
+    def queue_file(self, version=5):
         path = self.state / "queue.sqlite3"
         Queue(path, ORG)
-        if version != 4:
+        if version != 5:
             db = sqlite3.connect(path)
             try:
                 db.execute(f"PRAGMA user_version={version}")
@@ -113,7 +113,7 @@ class DoctorTests(unittest.TestCase):
         contents = path.read_bytes()
         report = doctor.run(self.config(), self.wordpress())
         self.assertTrue(report.ok)
-        self.assertIn("schema version 4", self.check(report, "queue database").detail)
+        self.assertIn("schema version 5", self.check(report, "queue database").detail)
         self.assertEqual(path.read_bytes(), contents)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
@@ -126,7 +126,7 @@ class DoctorTests(unittest.TestCase):
         self.queue_file(version=2)
         report = doctor.run(self.config(), self.wordpress())
         self.assertTrue(report.ok)
-        self.assertIn("upgrades to 4", self.check(report, "queue database").detail)
+        self.assertIn("upgrades to 5", self.check(report, "queue database").detail)
 
     def test_a_newer_schema_fails(self):
         self.queue_file(version=99)

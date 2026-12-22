@@ -44,10 +44,8 @@ def linkedin_batch(number, name, resource, ids, filter=None):
     )
 
 
-def stringify(number, expression):
-    return module(
-        number, "json:TransformToJSON", 1, "Serialize LinkedIn response", {"space": ""}, {"object": expression}
-    )
+def stringify(number, expression, name="Serialize LinkedIn response"):
+    return module(number, "json:TransformToJSON", 1, name, {"space": ""}, {"object": expression})
 
 
 def send(number, name, endpoint, body):
@@ -167,9 +165,36 @@ def recovery_bridge():
     )
 
 
+def fetch_bridge():
+    return blueprint(
+        "LinkedIn mirror - fetch requested posts",
+        [
+            send(1, "Find requested posts", "/prepare", '{"results":{}}'),
+            module(
+                2,
+                "builtin:BasicFeeder",
+                1,
+                "Iterate requested post batches",
+                mapper={"array": "{{1.data.post_batches}}"},
+            ),
+            linkedin_batch(3, "Get requested posts", "posts", "{{2.ids_query}}"),
+            stringify(4, "{{3.body}}"),
+            stringify(5, "{{2.ids}}", name="Serialize requested post IDs"),
+            send(
+                6,
+                "Queue requested posts and find missing images",
+                "/prepare",
+                '{"requested_ids":{{5.json}},"response":{{4.json}}}',
+            ),
+            *supply_images(6, 7),
+        ],
+    )
+
+
 if __name__ == "__main__":
     for filename, value in [
         ("acquisition.blueprint.json", main_bridge()),
         ("recovery.blueprint.json", recovery_bridge()),
+        ("fetch.blueprint.json", fetch_bridge()),
     ]:
         (HERE / filename).write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")

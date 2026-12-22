@@ -9,8 +9,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from linkedin_mirror.model import ImageRef, Post
+from linkedin_mirror.queue import Queue
+from linkedin_mirror.reconcile import compare
 from linkedin_mirror.render import Attachment, render_post
 from linkedin_mirror.wordpress import WordPress, WordPressError
+from linkedin_mirror.worker import process_one
+from tests.test_queue import batch, image_batch
+from tests.test_transform import ORG as TEST_ORG
+from tests.test_transform import raw_post
 
 WORDPRESS_PATH = os.environ.get("WORDPRESS_TEST_PATH")
 WORDPRESS_REQUIRED = os.environ.get("WORDPRESS_TEST_REQUIRED", "").strip().lower() not in ("", "0", "false", "no")
@@ -352,3 +358,122 @@ class WordPressIntegrationTests(unittest.TestCase):
             "--format=count",
         ).stdout.strip()
         self.assertEqual(count, "1")
+
+    def fixture_download(self, url, directory):
+        path = Path(directory) / "image.png"
+        shutil.copyfile(FIXTURES / "tiny.png", path)
+        return path, "png"
+
+    def test_requested_deleted_import_becomes_a_new_draft_without_a_duplicate_image(self):
+        state = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+        queue = Queue(state / "queue.sqlite3", TEST_ORG)
+        image = ImageRef(f"urn:li:image:Reimport{self.suffix}", "Tiny fixture")
+        post = self.make_post("An import that later disappears.", (image,))
+        raw = raw_post(post.urn, commentary=post.commentary, images=(image.urn,))
+
+        queue.prepare(batch(raw))
+        queue.supply_images(image_batch(image.urn))
+        self.assertTrue(process_one(queue, self.adapter, state, downloader=self.fixture_download))
+        with queue.connect() as db:
+            first = dict(db.execute("SELECT state, wp_id FROM jobs WHERE urn=?", (post.urn,)).fetchone())
+        self.assertEqual(first["state"], "imported")
+        self.created_posts.append(first["wp_id"])
+        attachment = self.adapter.find_image(post, image, 1)
+        self.assertIsNotNone(attachment)
+        self.created_posts.append(attachment.id)
+        self.wp("post", "delete", str(first["wp_id"]), "--force")
+
+        queue.request(post.urn)
+        prepared = queue.prepare({"requested_ids": [post.urn], "response": batch(raw)})
+        self.assertEqual(prepared["accepted"], 1)
+        queue.supply_images(image_batch(image.urn))
+        self.assertTrue(process_one(queue, self.adapter, state, downloader=self.fixture_download))
+
+        with queue.connect() as db:
+            second = dict(db.execute("SELECT state, wp_id FROM jobs WHERE urn=?", (post.urn,)).fetchone())
+        self.assertEqual(second["state"], "imported")
+        self.assertNotEqual(second["wp_id"], first["wp_id"])
+        self.created_posts.append(second["wp_id"])
+        self.assertEqual(self.field(second["wp_id"], "post_status"), "draft")
+        self.assertEqual(self.adapter.find_image(post, image, 1).id, attachment.id)
+        count = self.wp(
+            "post",
+            "list",
+            "--post_type=attachment",
+            "--meta_key=_linkedin_mirror_image_source",
+            f"--meta_value={image.urn}",
+            "--format=count",
+        ).stdout.strip()
+        self.assertEqual(count, "1")
+        self.assertEqual(queue.status()["counts"], {"imported": 1})
+
+    def test_reconcile_finds_one_of_each_difference_and_changes_nothing(self):
+        state = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+        queue = Queue(state / "queue.sqlite3", TEST_ORG)
+        base = int(self.suffix)
+        urns = [f"urn:li:share:{base + index}" for index in range(1, 6)]
+
+        def create_and_queue(urn, commentary):
+            post = self.make_post(commentary, urn=urn)
+            title, content, featured = render_post(post, [])
+            wp_id = self.adapter.create_draft(post, title, content, featured)
+            self.created_posts.append(wp_id)
+            queue.prepare(batch(raw_post(urn, commentary=commentary)))
+            queue.finish(urn, wp_id)
+            return post, wp_id
+
+        _, missing_id = create_and_queue(urns[0], "This draft is deleted.")
+        _, trashed_id = create_and_queue(urns[1], "This draft is trashed.")
+        _, reassigned_id = create_and_queue(urns[2], "This draft changes source.")
+        _, present_id = create_and_queue(urns[3], "This draft stays known.")
+        unknown_post = self.make_post("This import is not in the queue.", urn=urns[4])
+        unknown_title, unknown_content, unknown_featured = render_post(unknown_post, [])
+        unknown_id = self.adapter.create_draft(unknown_post, unknown_title, unknown_content, unknown_featured)
+        self.created_posts.append(unknown_id)
+
+        self.wp("post", "delete", str(missing_id), "--force")
+        self.wp("post", "delete", str(trashed_id))
+        replacement = f"urn:li:share:{base + 99}"
+        self.wp("post", "meta", "update", str(reassigned_id), "_linkedin_mirror_source", replacement)
+
+        def wordpress_snapshot():
+            snapshot = {}
+            for post_id in (missing_id, trashed_id, reassigned_id, present_id, unknown_id):
+                status = self.wp("post", "get", str(post_id), "--field=post_status", check=False)
+                if status.returncode != 0:
+                    snapshot[post_id] = ("missing",)
+                    continue
+                snapshot[post_id] = (
+                    status.stdout.strip(),
+                    self.field(post_id, "post_title"),
+                    self.field(post_id, "post_content"),
+                    self.wp("post", "meta", "list", str(post_id), "--format=json").stdout,
+                )
+            return snapshot
+
+        def queue_snapshot():
+            with queue.connect() as db:
+                return {
+                    table: [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid")]
+                    for table in ("jobs", "images", "seen_posts", "requests")
+                }
+
+        post_count = self.wp("post", "list", "--post_type=post", "--format=count").stdout.strip()
+        before_wordpress = wordpress_snapshot()
+        before_queue = queue_snapshot()
+
+        report = compare(queue, self.adapter)
+
+        self.assertEqual(report["counts"], {"missing": 1, "in_trash": 1, "reassigned": 1, "unknown_imports": 1})
+        self.assertEqual(report["missing"], [{"urn": urns[0], "wp_id": missing_id}])
+        self.assertEqual(report["in_trash"], [{"urn": urns[1], "wp_id": trashed_id}])
+        self.assertEqual(
+            report["reassigned"],
+            [{"urn": urns[2], "wp_id": reassigned_id, "wordpress_source": replacement}],
+        )
+        self.assertEqual(report["unknown_imports"], [{"urn": urns[4], "wp_id": unknown_id}])
+        self.assertEqual(wordpress_snapshot(), before_wordpress)
+        self.assertEqual(queue_snapshot(), before_queue)
+        self.assertEqual(self.wp("post", "list", "--post_type=post", "--format=count").stdout.strip(), post_count)

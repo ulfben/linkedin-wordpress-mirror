@@ -62,6 +62,21 @@ class WordPress:
         """Read the configured author, category, tag and uploads directory."""
         return self.call("doctor", author=self.author, category=self.category, tag=self.tag)
 
+    def post_states(self, ids: list[int]) -> dict[int, dict]:
+        """Return status and source metadata for existing posts, by ID."""
+        response = self.call("reconcile", ids=[int(identifier) for identifier in ids])
+        return {int(post["id"]): post for post in response.get("posts", [])}
+
+    def posts_for_sources(self, urns: list[str]) -> list[dict]:
+        """Return WordPress posts whose source metadata names one of these URNs."""
+        response = self.call("reconcile", urns=urns)
+        return response.get("sources", [])
+
+    def completed_imports(self, after_id: int = 0, limit: int = 100) -> tuple[list[dict], int | None]:
+        """Return a bounded page of finished mirror imports, by WordPress ID."""
+        response = self.call("reconcile", after_id=after_id, limit=limit)
+        return response.get("imports", []), response.get("next_id")
+
     def find_image(self, post: Post, image: ImageRef, position: int) -> Attachment | None:
         response = self.call("find_image", post_urn=post.urn, image_urn=image.urn, position=position)
         return self.attachment(image, response) if response.get("id") else None

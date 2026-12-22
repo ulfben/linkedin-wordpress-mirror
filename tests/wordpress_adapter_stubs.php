@@ -39,6 +39,25 @@ class TestWpdb {
         if ($case === 'deleted') { return [43, 42]; }
         return [42];
     }
+    public function get_results($query) {
+        $case = getenv('LM_TEST_CASE');
+        if (strpos($query, "c.meta_key='_linkedin_mirror_complete'") !== false) {
+            if ($case === 'reconcile_imports') {
+                return [
+                    (object) ['ID' => 42, 'urn' => TEST_SOURCE],
+                    (object) ['ID' => 43, 'urn' => 'urn:li:share:1000000000000000003'],
+                ];
+            }
+            return [];
+        }
+        if (strpos($query, '_linkedin_mirror_source') !== false) {
+            if ($case === 'reconcile_sources') {
+                return [(object) ['ID' => 42, 'post_status' => 'draft']];
+            }
+            return [];
+        }
+        throw new RuntimeException('Unexpected query in the reconcile stub.');
+    }
 }
 
 $wpdb = new TestWpdb();
@@ -60,6 +79,7 @@ function get_post($id) {
     }
     return (object) [
         'ID' => $id,
+        'post_status' => 'draft',
         'post_name' => $id === 42 ? $test_post_name : 'some-other-post',
         'post_content' => '',
     ];

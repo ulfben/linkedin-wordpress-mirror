@@ -19,8 +19,9 @@ text-only job keeps the state `ready` while it waits for a retry time, so
 read `retry_at` to see why it has not been claimed. It also lists each failed
 or blocked job, with its URN, attempt count and error, under `failed` and
 `blocked`. Posts LinkedIn rejected are under `rejected`, each with its URN,
-the reason and how many times it was seen; a post LinkedIn reports as
-deleted (status 404) is not recorded there.
+the reason and how many times it was seen. A routine batch does not record a
+post LinkedIn reports as deleted (status 404); a 404 for a post you asked for
+with `fetch` is recorded there so you can see that it is gone.
 `python -m linkedin_mirror status` prints the same response locally when the
 environment variables are set.
 
@@ -28,8 +29,9 @@ To see how complete the archive is rather than what is waiting right now, run
 `python -m linkedin_mirror report`. It counts every post the mirror has seen
 — imported, waiting, failed, blocked, rejected or skipped — and lists the
 rejection and skip reasons with their counts. Add `--json` for
-machine-readable output. A post LinkedIn reports as deleted (status 404) is
-not counted: nothing says it still exists.
+machine-readable output. A routine 404 is not counted: nothing says the post
+still exists. A requested post that LinkedIn reports as missing is counted,
+because you asked and the outcome matters.
 
 ## The bridge returns 401 Unauthorized
 
@@ -37,8 +39,8 @@ The receiver rejected the `Authorization` header. Check that each Make HTTP
 module sends exactly `Bearer <token>`, with the same token as
 `MIRROR_TOKEN` in `/etc/linkedin-mirror/environment`.
 
-After changing the token, restart the receiver and update both HTTP modules
-in both Make scenarios. The old token gets `401 Unauthorized` immediately.
+After changing the token, restart the receiver and update the HTTP modules in
+all three Make scenarios. The old token gets `401 Unauthorized` immediately.
 If the reverse proxy does not forward the header, add
 `proxy_set_header Authorization $http_authorization;` to its location block.
 
@@ -62,8 +64,8 @@ Problems with individual posts do not fail the request. `/prepare` returns
 under a different key, or whose metadata cannot be parsed appears in
 `rejected` as `{"id": "<urn>", "reason": "<short reason>"}`. A post LinkedIn
 reports as `404` also appears in `not_found`. The next run asks for it again.
-The response still contains `accepted`, `duplicates`, `skipped` and
-`image_batches`, so existing Make mappings keep working.
+The response still contains `accepted`, `duplicates`, `skipped`,
+`image_batches` and `post_batches`, so existing Make mappings keep working.
 
 ## The bridge returns 503 or 500
 
@@ -139,13 +141,20 @@ create or change the queue. The check names are stable:
   zero is skipped.
 
 Run it with the same environment and user as the service. In the example
-deployment that is:
+deployment, define the `mirror_run` helper from
+[Deployment](deployment.md#run-commands-as-the-worker), then run:
 
 ```sh
-sudo -u linkedin-mirror -H bash -c \
-  'set -a; . /etc/linkedin-mirror/environment; set +a;
-   /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor'
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor
 ```
+
+A `Permission denied` on `wp-config.php` while `ls -l` shows that the web
+server's group can read it usually means the command was started with
+`sudo -u`, which does not carry the worker unit's `SupplementaryGroups=`.
+Use `mirror_run` instead. Check the directories above the file with
+`namei -l /var/www/example/public_html/wp-config.php`; a missing execute bit
+on a directory causes the same message. Do not loosen the file permission to
+make a command started with the wrong groups pass.
 
 ## Link titles are missing
 
@@ -165,10 +174,7 @@ output. The adapter reads the result only after a marker line at the end of
 WP-CLI's output, so a notice printed before it does not break the import.
 
 ```sh
-sudo -u linkedin-mirror -H env \
-  WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
-  /usr/local/bin/wp \
-  --path=/var/www/example/public_html core is-installed
+mirror_run /usr/local/bin/wp --path=/var/www/example/public_html core is-installed
 ```
 
 Check `WP_CLI`, `WORDPRESS_PATH` and `WORDPRESS_AUTHOR_ID` in the environment
@@ -186,8 +192,8 @@ ls -ld /opt/linkedin-mirror /var/lib/linkedin-mirror /etc/linkedin-mirror
 ls -l /etc/linkedin-mirror/environment
 ls -l /var/lib/linkedin-mirror/queue.sqlite3
 sudo -u linkedin-mirror -H test -r /etc/linkedin-mirror/environment
-sudo -u linkedin-mirror -H test -w \
-  /var/www/example/public_html/wp-content/uploads
+mirror_run /usr/bin/test -w /var/www/example/public_html/wp-content/uploads
+mirror_run /usr/bin/test -r /var/www/example/public_html/wp-config.php
 ```
 
 The application directory should be root-owned, mode `755`. The state

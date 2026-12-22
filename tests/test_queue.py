@@ -40,6 +40,21 @@ CREATE INDEX images_urn ON images(urn);
 PRAGMA user_version=3;
 """
 
+VERSION_4_SCHEMA = VERSION_3_SCHEMA.replace(
+    "PRAGMA user_version=3;",
+    """
+CREATE TABLE seen_posts (
+    urn TEXT PRIMARY KEY,
+    outcome TEXT NOT NULL CHECK (outcome IN ('rejected','skipped')),
+    reason TEXT NOT NULL,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    seen INTEGER NOT NULL DEFAULT 1
+);
+PRAGMA user_version=4;
+""",
+)
+
 
 def record_migration(log_path, target, migration):
     """Wrap a migration so a test can see how often it actually runs."""
@@ -213,11 +228,11 @@ class QueueTests(unittest.TestCase):
         db.commit()
         db.close()
 
-        self.assertEqual(self._concurrent_open(path), ["2", "3", "4"])
+        self.assertEqual(self._concurrent_open(path), ["2", "3", "4", "5"])
 
         db = sqlite3.connect(path)
         try:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             self.assertEqual(
                 [tuple(row) for row in db.execute("SELECT urn, state, attempts FROM jobs")],
                 [(URN, "pending", 0)],
@@ -244,11 +259,11 @@ class QueueTests(unittest.TestCase):
         db.commit()
         db.close()
 
-        self.assertEqual(self._concurrent_open(path), ["4"])
+        self.assertEqual(self._concurrent_open(path), ["4", "5"])
 
         db = sqlite3.connect(path)
         try:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             self.assertEqual(
                 [tuple(row) for row in db.execute("SELECT urn, state, attempts FROM jobs")],
                 [(URN, "failed", 4)],
@@ -753,7 +768,7 @@ class QueueTests(unittest.TestCase):
 
         queue = Queue(path, ORG)
         with queue.connect() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             job = db.execute("SELECT state, attempts, error FROM jobs").fetchone()
             self.assertEqual((job["state"], job["attempts"], job["error"]), ("pending", 0, None))
             image = db.execute("SELECT urn, position FROM images").fetchone()
@@ -783,7 +798,7 @@ class QueueTests(unittest.TestCase):
 
         queue = Queue(path, ORG)
         with queue.connect() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             self.assertEqual(
                 [tuple(row) for row in db.execute("SELECT urn, state, attempts FROM jobs ORDER BY urn")],
                 [(URN, "failed", 4), (BAD, "blocked", 0)],
@@ -975,7 +990,7 @@ class QueueTests(unittest.TestCase):
 
         queue = Queue(path, ORG)
         with queue.connect() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             job = db.execute("SELECT state, attempts, error FROM jobs").fetchone()
             self.assertEqual((job["state"], job["attempts"]), ("failed", 4))
             self.assertEqual(db.execute("SELECT unavailable_attempts FROM images").fetchone()[0], 0)
@@ -983,8 +998,8 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(queue.retry(URN), 1)
         self.assertEqual(queue.status()["counts"], {"ready": 1})
 
-    def test_a_version_4_queue_opens_without_schema_changes(self):
-        path = self.root / "version4.sqlite3"
+    def test_a_version_5_queue_opens_without_schema_changes(self):
+        path = self.root / "version5.sqlite3"
         queue = Queue(path, ORG)
         queue.prepare(batch(raw_post(images=(IMAGE,))))
         queue.prepare({"results": {}, "errors": {BAD: {"status": 503}}})
@@ -995,7 +1010,7 @@ class QueueTests(unittest.TestCase):
 
         with reopened.connect() as db:
             after = [tuple(row) for row in db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")]
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             self.assertEqual(before, after)
             self.assertEqual(
                 [tuple(row) for row in db.execute("SELECT urn, state FROM jobs")],
@@ -1006,6 +1021,61 @@ class QueueTests(unittest.TestCase):
                 [tuple(row) for row in db.execute("SELECT urn, outcome FROM seen_posts")],
                 [(BAD, "rejected")],
             )
+
+    def test_a_version_4_queue_upgrades_to_requests_and_keeps_every_row(self):
+        path = self.root / "version4.sqlite3"
+        db = sqlite3.connect(path)
+        db.executescript(VERSION_4_SCHEMA)
+        db.execute(
+            "INSERT INTO jobs (urn,payload,published_ms,state,error,retry_at,attempts) VALUES (?,?,?,?,?,?,?)",
+            (URN, json.dumps(raw_post(images=(IMAGE,))), 1669550430000, "failed", "import: RuntimeError", 0, 4),
+        )
+        db.execute(
+            "INSERT INTO jobs (urn,payload,published_ms,state,error,retry_at,attempts) VALUES (?,?,?,?,?,?,?)",
+            (BAD, None, 1669550431000, "blocked", "block image: urn:li:image:Other is unavailable", 0, 0),
+        )
+        db.execute(
+            "INSERT INTO images (post_urn,position,urn,url,unavailable_attempts) VALUES (?,?,?,?,?)",
+            (URN, 1, IMAGE, "https://media.licdn.com/example.jpg?signature=x", 2),
+        )
+        db.execute(
+            "INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen) VALUES (?,?,?,?,?,?)",
+            ("urn:li:share:1000000000000000005", "skipped", "post became a reshare", 10, 20, 3),
+        )
+        before_schema = {
+            (row[0], row[1], row[2])
+            for row in db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")
+        }
+        db.commit()
+        db.close()
+
+        queue = Queue(path, ORG)
+
+        with queue.connect() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(
+                [tuple(row) for row in db.execute("SELECT urn, state, attempts FROM jobs ORDER BY urn")],
+                [(URN, "failed", 4), (BAD, "blocked", 0)],
+            )
+            self.assertEqual(
+                [tuple(row) for row in db.execute("SELECT urn, unavailable_attempts FROM images")],
+                [(IMAGE, 2)],
+            )
+            self.assertEqual(
+                [tuple(row) for row in db.execute("SELECT urn, outcome, seen FROM seen_posts")],
+                [("urn:li:share:1000000000000000005", "skipped", 3)],
+            )
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM requests").fetchone()[0], 0)
+            after_schema = {
+                (row[0], row[1], row[2])
+                for row in db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")
+            }
+            self.assertTrue(before_schema.issubset(after_schema))
+            self.assertEqual(
+                {name for _type, name, _sql in after_schema - before_schema},
+                {"requests", "sqlite_autoindex_requests_1"},
+            )
+        self.assertEqual(queue.status()["counts"], {"failed": 1, "blocked": 1})
 
     def test_a_failing_migration_leaves_the_previous_version_and_rows(self):
         path = self.root / "version3-failing.sqlite3"
@@ -1023,7 +1093,7 @@ class QueueTests(unittest.TestCase):
         db.close()
 
         migrations = list(queue_module.MIGRATIONS)
-        migrations[-1] = (4, lambda _db: (_ for _ in ()).throw(RuntimeError("migration failed")))
+        migrations[-1] = (5, lambda _db: (_ for _ in ()).throw(RuntimeError("migration failed")))
         with (
             patch.object(queue_module, "MIGRATIONS", migrations),
             self.assertRaisesRegex(RuntimeError, "migration failed"),
@@ -1037,6 +1107,10 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM images").fetchone()[0], 1)
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='seen_posts'").fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='requests'").fetchone()[0],
                 0,
             )
         finally:
@@ -1054,7 +1128,7 @@ class QueueTests(unittest.TestCase):
         app = build_app(self.queue, token)
         self.assertEqual(
             bridge_call(app, token, "GET", "/status"),
-            ("200 OK", {"counts": {}, "pending": [], "failed": [], "blocked": [], "rejected": []}),
+            ("200 OK", {"counts": {}, "pending": [], "failed": [], "blocked": [], "rejected": [], "requests": []}),
         )
         self.queue.prepare(batch(raw_post()))
         self.assertEqual(
@@ -1076,6 +1150,7 @@ class QueueTests(unittest.TestCase):
                     "failed": [],
                     "blocked": [],
                     "rejected": [],
+                    "requests": [],
                 },
             ),
         )

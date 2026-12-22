@@ -250,6 +250,76 @@ function lm_doctor($input) {
     ];
 }
 
+function lm_reconcile($input) {
+    global $wpdb;
+    $result = ['posts' => [], 'sources' => [], 'imports' => [], 'next_id' => null];
+    if (isset($input['ids'])) {
+        if (!is_array($input['ids']) || count($input['ids']) > 100) {
+            lm_fail('Invalid WordPress post ID batch');
+        }
+        foreach ($input['ids'] as $id) {
+            if (!is_int($id) || $id < 1) {
+                lm_fail('Invalid WordPress post ID');
+            }
+            $post = get_post($id);
+            if (!$post) {
+                continue;
+            }
+            $result['posts'][] = [
+                'id' => (int) $post->ID,
+                'status' => $post->post_status,
+                'source' => (string) get_post_meta($post->ID, '_linkedin_mirror_source', true),
+            ];
+        }
+    }
+    if (isset($input['urns'])) {
+        if (!is_array($input['urns']) || count($input['urns']) > 100) {
+            lm_fail('Invalid LinkedIn source batch');
+        }
+        foreach ($input['urns'] as $urn) {
+            $urn = lm_post_urn($urn);
+            $rows = $wpdb->get_results($wpdb->prepare(
+                "SELECT p.ID, p.post_status FROM {$wpdb->posts} p
+                 JOIN {$wpdb->postmeta} m ON m.post_id=p.ID
+                   AND m.meta_key='_linkedin_mirror_source' AND m.meta_value=%s
+                 WHERE p.post_type='post' AND p.post_status<>'auto-draft'
+                 ORDER BY p.ID",
+                $urn
+            ));
+            foreach ($rows as $row) {
+                $result['sources'][] = ['urn' => $urn, 'id' => (int) $row->ID, 'status' => $row->post_status];
+            }
+        }
+    }
+    if (isset($input['after_id'])) {
+        $after = (int) $input['after_id'];
+        $limit = isset($input['limit']) ? (int) $input['limit'] : 100;
+        if ($after < 0 || $limit < 1 || $limit > 100) {
+            lm_fail('Invalid WordPress import batch');
+        }
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT p.ID, m.meta_value AS urn
+             FROM {$wpdb->posts} p
+             JOIN {$wpdb->postmeta} m ON m.post_id=p.ID
+               AND m.meta_key='_linkedin_mirror_source'
+             JOIN {$wpdb->postmeta} c ON c.post_id=p.ID
+               AND c.meta_key='_linkedin_mirror_complete' AND c.meta_value='1'
+             WHERE p.post_type='post' AND p.post_status NOT IN ('trash','auto-draft')
+               AND p.ID > %d
+             ORDER BY p.ID
+             LIMIT %d",
+            $after, $limit
+        ));
+        foreach ($rows as $row) {
+            $result['imports'][] = ['id' => (int) $row->ID, 'urn' => (string) $row->urn];
+        }
+        if (count($rows) === $limit) {
+            $result['next_id'] = (int) $rows[count($rows) - 1]->ID;
+        }
+    }
+    return $result;
+}
+
 $input = json_decode(stream_get_contents(STDIN), true);
 if (!is_array($input)) {
     lm_fail('Invalid importer request');
@@ -270,6 +340,9 @@ switch ($input['action'] ?? '') {
         break;
     case 'doctor':
         $result = lm_doctor($input);
+        break;
+    case 'reconcile':
+        $result = lm_reconcile($input);
         break;
     default:
         lm_fail('Unknown importer action');

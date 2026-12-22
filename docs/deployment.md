@@ -46,16 +46,16 @@ exact group and permissions depend on the site. For a dedicated test
 installation owned by `www-data`:
 
 ```sh
-sudo usermod -aG www-data linkedin-mirror
 sudo chgrp -R www-data /var/www/example/public_html/wp-content/uploads
 sudo chmod -R g+rwX /var/www/example/public_html/wp-content/uploads
 sudo find /var/www/example/public_html/wp-content/uploads \
   -type d -exec chmod g+s {} +
-sudo -u linkedin-mirror -H test -w \
-  /var/www/example/public_html/wp-content/uploads
 ```
 
-Adjust the path and group to match the site. Do not run WordPress as root.
+Adjust the path and group to match the site. The worker unit below adds that
+group with `SupplementaryGroups=`, and `mirror_run` does the same for manual
+commands, so the service user does not need to be a member of the group in
+`/etc/group`. Do not run WordPress as root.
 
 ### Install the application
 
@@ -112,14 +112,35 @@ Replace every site-specific value. A category or tag ID of zero leaves the corre
 See [Configuration](configuration.md) for every environment variable and for
 what lives in the state directory.
 
+### Run commands as the worker
+
+The worker gets the web server's group from `SupplementaryGroups=www-data` in
+its unit. A plain `sudo -u linkedin-mirror` does not carry that group, so a
+site whose `wp-config.php` is readable only by the web server's group would
+report a false `Permission denied`. Define this helper in your shell and use
+it for every command that needs the worker's user, groups and environment:
+
+```sh
+mirror_run() {
+  sudo systemd-run --quiet --pipe --wait --collect \
+    --uid=linkedin-mirror --gid=linkedin-mirror \
+    --property=SupplementaryGroups=www-data \
+    --property=WorkingDirectory=/opt/linkedin-mirror \
+    --property=EnvironmentFile=/etc/linkedin-mirror/environment \
+    --setenv=WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
+    "$@"
+}
+```
+
+Replace `www-data` with the group in the worker unit's
+`SupplementaryGroups=`. Do not loosen `wp-config.php` or any other file
+permission to make `sudo -u` work.
+
 Check that the service user can reach WordPress before starting the
 services. Replace the path to WP-CLI if `WP_CLI` points somewhere else:
 
 ```sh
-sudo -u linkedin-mirror -H env \
-  WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
-  /usr/local/bin/wp \
-  --path=/var/www/example/public_html core is-installed
+mirror_run /usr/local/bin/wp --path=/var/www/example/public_html core is-installed
 ```
 
 ### Run the checks before the first import
@@ -129,9 +150,7 @@ upgrade. It reads the environment, the state directory and WordPress; it
 does not create the queue, migrate a schema or write anything.
 
 ```sh
-sudo -u linkedin-mirror -H bash -c \
-  'set -a; . /etc/linkedin-mirror/environment; set +a;
-   /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor'
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor
 ```
 
 Every line starts with `ok` when that check passes. A line starting with
@@ -190,6 +209,7 @@ Wants=network-online.target
 Type=oneshot
 User=linkedin-mirror
 Group=linkedin-mirror
+SupplementaryGroups=www-data
 WorkingDirectory=/opt/linkedin-mirror
 EnvironmentFile=/etc/linkedin-mirror/environment
 UMask=0027
@@ -228,6 +248,10 @@ WantedBy=timers.target
 The receiver unit sets `UMask=0077`. The worker sets `UMask=0027` so the
 files it creates under `wp-content/uploads` are readable by the web server;
 the state directory's `700` mode keeps the queue private.
+
+The worker's `SupplementaryGroups=www-data` gives it the web server's group,
+which is what lets it read a `wp-config.php` that is group-readable but not
+world-readable. Replace `www-data` if your site's group has another name.
 
 Both units also run with a read-only filesystem. The receiver may write only
 the state directory; it needs nothing else besides its loopback socket. The
@@ -404,9 +428,24 @@ waiting for them, for example after a failed run. It doesn't need new posts.
    replace the address and the token as before.
 4. Save it, unscheduled.
 
+### Import the fetch scenario
+
+The fetch scenario answers requests made with
+`linkedin-wordpress-mirror fetch`. It asks the receiver for requested posts,
+gets them from LinkedIn, queues them, and supplies their image URLs.
+
+1. Create another scenario and import `make/fetch.blueprint.json`.
+2. Open **Get requested posts** and **Get image download URLs** and choose the
+   same LinkedIn connection.
+3. In **Find requested posts**, **Queue requested posts and find missing
+   images** and **Supply image download URLs**, replace the address and the
+   token as before.
+4. Save it, unscheduled. Run it by hand with **Run once** after each
+   `fetch`.
+
 ### Keep the execution history private
 
-Both blueprints set `"confidential": false`, so Make may keep the input and
+All three blueprints set `"confidential": false`, so Make may keep the input and
 output of every run in its execution history. For these scenarios that
 includes LinkedIn post text and signed image download URLs.
 
@@ -423,12 +462,13 @@ separate code change.
    2).
 2. Click **Run once** in the acquisition scenario.
 3. Open the output of `Queue posts and find missing images`. The response
-   contains `accepted`, `duplicates`, `skipped`, `rejected`, `not_found` and
-   `image_batches`. For the first post, `accepted` should be `1` and
+   contains `accepted`, `duplicates`, `skipped`, `rejected`, `not_found`,
+   `image_batches` and `post_batches`. For the first post, `accepted` should be `1` and
    `duplicates` should be `0`. A text-only post gives an empty
    `image_batches`; a post with images gives one or more batches. Make logs
-   the whole response, but both shipped blueprints read only `image_batches`,
-   so the other fields need no mapping. A post LinkedIn cannot return or
+   the whole response. The acquisition and recovery blueprints read only
+   `image_batches`; the fetch blueprint reads `post_batches` and
+   `image_batches`, so the other fields need no mapping. A post LinkedIn cannot return or
    whose metadata cannot be read appears in `rejected` with its URN and a
    short reason, and a `404` also appears in `not_found`; the other posts in
    the batch still queue.
@@ -471,10 +511,12 @@ few times and check:
   drafts and no duplicate images.
 - **Recovery:** running the recovery scenario when nothing is waiting does
   nothing; its first module's response has an empty `image_batches`.
+- **Fetch:** running the fetch scenario when nothing was requested does
+  nothing; its first module's response has an empty `post_batches`.
 - **Make credits:** note how many credits a run used, so you know what a
   nightly run of 20 posts will cost.
 
-## 5. Schedule both scenarios
+## 5. Schedule the routine scenarios
 
 When those checks pass, set **Limit** in **Watch organization
 posts** back to `20` and schedule the acquisition scenario to run nightly.
@@ -486,10 +528,39 @@ Schedule the recovery scenario separately, for example once an hour, so
 pending jobs get fresh download URLs before they expire. It also runs safely
 when there are no new posts.
 
+Leave the fetch scenario unscheduled; run it by hand only after `fetch`.
+
 Make credit use depends on the number of posts and image batches. Measure a
 real run before relying on a free-plan budget.
 
-## 6. Uninstall
+## 6. Fetch one post or compare with WordPress
+
+Use the `mirror_run` helper from section 1 so the command has the worker's
+user, groups and environment:
+
+```sh
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror \
+  fetch urn:li:share:1234567890
+```
+
+The command records the request and exits. Run the fetch scenario once in
+Make. If the post was imported and its WordPress draft is gone or in the
+trash, the scenario queues a fresh draft and reuses any images already in the
+Media Library. If WordPress cannot be asked about an existing import, the
+command refuses and records nothing.
+
+To compare the queue with WordPress without changing either side:
+
+```sh
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror reconcile
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror reconcile --json
+```
+
+It lists missing imports, imports in the trash, WordPress IDs now carrying
+another source URN, and finished imports the queue does not know. `reconcile`
+only reads; run `fetch` for a post you want back.
+
+## 7. Uninstall
 
 1. Stop and disable the receiver and the timer:
 
@@ -522,4 +593,4 @@ real run before relying on a free-plan budget.
    sudo userdel linkedin-mirror
    ```
 
-5. Delete the two Make scenarios and their LinkedIn connection.
+5. Delete the three Make scenarios and their LinkedIn connection.
