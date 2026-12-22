@@ -13,23 +13,28 @@ from .fetch import fetch_post
 from .model import ORGANIZATION_URN
 from .queue import Queue, ValidationError
 from .reconcile import compare, format_report
+from .settings import SettingsError, load_settings
 from .wordpress import WordPress, WordPressError
 from .worker import process_one
 
 logger = logging.getLogger(__name__)
 
 
+class ConfigurationError(ValueError):
+    """A missing or unusable setting the command can explain to its caller."""
+
+
 def required(name: str) -> str:
     value = os.environ.get(name)
     if not value:
-        raise ValueError(f"Set {name}")
+        raise ConfigurationError(f"Set {name}. Run it with sudo, or set the variable in the environment.")
     return value
 
 
 def configured_queue() -> Queue:
     organization = required("LINKEDIN_ORGANIZATION_URN")
     if not ORGANIZATION_URN.fullmatch(organization):
-        raise ValueError("LINKEDIN_ORGANIZATION_URN must be an organization URN")
+        raise ConfigurationError("LINKEDIN_ORGANIZATION_URN must be an organization URN")
     return Queue(Path(required("MIRROR_STATE_DIR")) / "queue.sqlite3", organization)
 
 
@@ -153,7 +158,7 @@ def run_doctor() -> int:
     return 0 if report.ok else 1
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="LinkedIn to WordPress mirror")
     parser.add_argument(
         "command", choices=("serve", "work", "status", "retry", "fetch", "reconcile", "doctor", "report")
@@ -162,7 +167,22 @@ def main() -> int:
     parser.add_argument("--all", action="store_true", dest="all_jobs", help="Retry every failed job")
     parser.add_argument("--json", action="store_true", help="Print the report or reconciliation as JSON")
     parser.add_argument("--port", type=int, default=8765, help="Development server port")
-    args = parser.parse_args()
+    parser.add_argument("--config", metavar="PATH", help="Settings file (default: /etc/linkedin-mirror/environment)")
+    args = parser.parse_args(argv)
+    try:
+        settings = load_settings(args.config)
+        os.environ.update(settings.values)
+    except SettingsError as exc:
+        print(f"linkedin-wordpress-mirror: {exc}", file=sys.stderr)
+        return 2
+    try:
+        return dispatch(args, parser)
+    except ConfigurationError as exc:
+        print(f"linkedin-wordpress-mirror: {exc}", file=sys.stderr)
+        return 2
+
+
+def dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command == "doctor":
         return run_doctor()
     if args.command == "serve":
