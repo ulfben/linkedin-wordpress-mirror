@@ -100,7 +100,7 @@ def format_report(report: dict) -> str:
         (
             "reassigned",
             "WordPress ID now belongs to another source",
-            "Inspect the post in WordPress; reconcile changes neither the queue nor WordPress.",
+            "Inspect the post in WordPress. Run `linkedin-wordpress-mirror fetch <urn>` to bring the original back.",
         ),
         (
             "unknown_imports",

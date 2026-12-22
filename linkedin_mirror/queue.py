@@ -32,7 +32,6 @@ class ParsedBatch:
     skipped: list[dict]
     rejected: list[dict]
     not_found: list[str]
-    requested: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -124,7 +123,7 @@ def parse_batch(response: dict, organization: str) -> ParsedBatch:
             rejected.append({"id": urn, "reason": reason})
             if str(status) == "404":
                 not_found.append(urn)
-    return ParsedBatch(posts, skipped, rejected, not_found, requested)
+    return ParsedBatch(posts, skipped, rejected, not_found)
 
 
 def transient_image_status(status: object) -> bool:
@@ -406,10 +405,12 @@ class Queue:
         batch = parse_batch(response, self.organization)
         now = int(time.time())
         not_found = set(batch.not_found)
-        requested = set(batch.requested or ())
         inserted = 0
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # Only the operator's own requests count here. Every scenario sends
+            # requested_ids, so that list must never reopen a finished import.
+            requested = {row["urn"] for row in db.execute("SELECT urn FROM requests").fetchall()}
             for post, raw in batch.posts:
                 if post.urn in requested:
                     old = db.execute("SELECT state FROM jobs WHERE urn=?", (post.urn,)).fetchone()

@@ -46,6 +46,10 @@ def fetch_post(queue: Queue, wordpress: WordPress, urn: str) -> FetchResult:
             if post is None:
                 queue.request(urn)
                 return FetchResult(True, f"Requested {urn}; its WordPress post is gone.")
+            source = post.get("source")
+            if source and source != urn:
+                queue.request(urn)
+                return FetchResult(True, f"Requested {urn}; its WordPress ID now belongs to another LinkedIn post.")
             status = post.get("status")
             if status == "trash":
                 queue.request(urn)

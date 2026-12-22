@@ -69,11 +69,12 @@ in the same table as `skipped`, with a reason, so a later report can account
 for them. Open `fetch` requests are under `requests`, each with its URN and
 the time it was requested in ISO 8601 UTC. `linkedin-wordpress-mirror report` counts every post the mirror has
 seen by what became of it, and groups the rejected and skipped reasons; add
-`--json` for machine-readable output. To put a rejected post back in the
-queue:
+`--json` for machine-readable output.
 
 `report` only knows skipped posts seen since `skipped` was first recorded
 (schema version 4). Reshares from earlier runs are missing from its total.
+
+To put a failed or blocked job back in the queue:
 
 ```sh
 linkedin-wordpress-mirror retry urn:li:share:1234567890
@@ -83,11 +84,10 @@ linkedin-wordpress-mirror retry --all
 Retrying resets the attempt and image-unavailable counters and clears the error.
 
 To fetch one post again, including a post LinkedIn rejected earlier or an
-imported draft that was deleted or moved to the trash:
-
-Run these with the same user, groups and environment as the worker. In the
-example deployment that is the `mirror_run` helper from
-[Deployment](deployment.md#run-the-checks-before-the-first-import):
+imported draft that was deleted or moved to the trash, use `fetch`. Run it
+with the same user, groups and environment as the worker. In the example
+deployment that is the `mirror_run` helper from
+[Deployment](deployment.md#run-commands-as-the-worker):
 
 ```sh
 mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror \

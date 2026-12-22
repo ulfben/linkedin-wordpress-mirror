@@ -145,6 +145,14 @@ class FetchCommandTests(unittest.TestCase):
         self.assertTrue(result.ok)
         self.assert_requested()
 
+    def test_imported_post_whose_id_belongs_to_another_post_records_a_request(self):
+        self.queue.prepare(batch(raw_post()))
+        self.queue.finish(URN, 77)
+        self.wordpress.states[77] = {"id": 77, "status": "publish", "source": BAD}
+        result = fetch_post(self.queue, self.wordpress, URN)
+        self.assertTrue(result.ok)
+        self.assert_requested()
+
     def test_wordpress_failure_refuses_without_recording_a_request(self):
         self.queue.prepare(batch(raw_post()))
         self.queue.finish(URN, 42)
@@ -271,6 +279,18 @@ class FetchAnswerTests(unittest.TestCase):
         self.assertEqual(self.queue.job(URN), before)
         with self.queue.connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM images").fetchone()[0], 0)
+
+    def test_the_routine_scenario_never_reopens_a_finished_import(self):
+        # The acquisition scenario sends requested_ids for every post it finds.
+        self.queue.prepare(batch(raw_post(images=(IMAGE,))))
+        self.queue.finish(URN, 77)
+        before = self.queue.job(URN)
+        prepared = self.answer([URN], batch(raw_post(images=(IMAGE,))))
+        self.assertEqual((prepared["accepted"], prepared["duplicates"]), (0, 1))
+        self.assertEqual(self.queue.job(URN), before)
+        self.answer([URN], {"results": {}, "errors": {URN: {"status": 404}}})
+        self.assertEqual(self.queue.job(URN), before)
+        self.assertEqual(self.queue.status()["rejected"], [])
 
     def test_a_requested_404_clears_the_request_and_shows_the_outcome(self):
         self.queue.prepare(batch(raw_post()))

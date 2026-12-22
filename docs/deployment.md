@@ -112,6 +112,30 @@ Replace every site-specific value. A category or tag ID of zero leaves the corre
 See [Configuration](configuration.md) for every environment variable and for
 what lives in the state directory.
 
+### Run commands as the worker
+
+The worker gets the web server's group from `SupplementaryGroups=www-data` in
+its unit. A plain `sudo -u linkedin-mirror` does not carry that group, so a
+site whose `wp-config.php` is readable only by the web server's group would
+report a false `Permission denied`. Define this helper in your shell and use
+it for every command that needs the worker's user, groups and environment:
+
+```sh
+mirror_run() {
+  sudo systemd-run --quiet --pipe --wait --collect \
+    --uid=linkedin-mirror --gid=linkedin-mirror \
+    --property=SupplementaryGroups=www-data \
+    --property=WorkingDirectory=/opt/linkedin-mirror \
+    --property=EnvironmentFile=/etc/linkedin-mirror/environment \
+    --setenv=WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
+    "$@"
+}
+```
+
+Replace `www-data` with the group in the worker unit's
+`SupplementaryGroups=`. Do not loosen `wp-config.php` or any other file
+permission to make `sudo -u` work.
+
 Check that the service user can reach WordPress before starting the
 services. Replace the path to WP-CLI if `WP_CLI` points somewhere else:
 
@@ -125,29 +149,9 @@ Run `doctor` as the service user before the first import and after every
 upgrade. It reads the environment, the state directory and WordPress; it
 does not create the queue, migrate a schema or write anything.
 
-The worker's unit gets the web server's group from
-`SupplementaryGroups=www-data`. A plain `sudo -u linkedin-mirror` does not
-carry that group, so a site whose `wp-config.php` is readable only by the web
-server's group would report a false `Permission denied`. Define this helper
-once in your shell and use it for every command that needs the worker's
-identity, environment and groups:
-
 ```sh
-mirror_run() {
-  sudo systemd-run --quiet --pipe --wait --collect \
-    --uid=linkedin-mirror --gid=linkedin-mirror \
-    --supplementary-groups=www-data \
-    --property=WorkingDirectory=/opt/linkedin-mirror \
-    --property=EnvironmentFile=/etc/linkedin-mirror/environment \
-    --setenv=WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
-    "$@"
-}
 mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor
 ```
-
-Replace `www-data` with the group in the worker unit's
-`SupplementaryGroups=`. Do not loosen `wp-config.php` or any other file
-permission to make `sudo -u` work.
 
 Every line starts with `ok` when that check passes. A line starting with
 `FAIL` says what to fix, and the command exits non-zero. Fix every failing

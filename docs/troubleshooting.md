@@ -142,7 +142,7 @@ create or change the queue. The check names are stable:
 
 Run it with the same environment and user as the service. In the example
 deployment, define the `mirror_run` helper from
-[Deployment](deployment.md#run-the-checks-before-the-first-import), then run:
+[Deployment](deployment.md#run-commands-as-the-worker), then run:
 
 ```sh
 mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor
