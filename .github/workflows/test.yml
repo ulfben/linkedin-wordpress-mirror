@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -70,6 +73,7 @@ jobs:
           /tmp/wheel-venv/bin/python -c "import linkedin_mirror; print(linkedin_mirror.__file__)"
 
   wordpress:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04 # PHP 8.3 packages; ubuntu-latest no longer has them
     timeout-minutes: 10
     services:
@@ -87,47 +91,38 @@ jobs:
           --health-retries=20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: ./.github/actions/wordpress-integration
         with:
-          python-version: "3.12"
-      - name: Install PHP and WP-CLI
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y php8.3-cli php8.3-mysql php8.3-gd php8.3-xml php8.3-mbstring php8.3-curl php8.3-zip
-          curl -fsSL -o /tmp/wp-cli.phar https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
-          sudo install -m 0755 /tmp/wp-cli.phar /usr/local/bin/wp
-          wp --info
-      - name: Install the command on the path
-        run: |
-          python -m pip wheel --no-deps --wheel-dir /tmp/linkedin-mirror-wheel .
-          sudo "$(command -v python)" -m venv /opt/linkedin-mirror/.venv
-          sudo /opt/linkedin-mirror/.venv/bin/pip install --no-index \
-            /tmp/linkedin-mirror-wheel/linkedin_wordpress_mirror-*.whl
-          sudo ln -sfn /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror \
-            /usr/local/bin/linkedin-wordpress-mirror
-          linkedin-wordpress-mirror --help >/dev/null
-      - name: Create the service account for the command test
-        run: |
-          getent passwd linkedin-mirror >/dev/null ||
-            sudo useradd --system --user-group --home-dir /nonexistent \
-              --shell /usr/sbin/nologin linkedin-mirror
-      - name: Install WordPress
+          wordpress: latest
+
+  wordpress-schedule:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        wordpress: [latest, coming]
+    services:
+      db:
+        image: mariadb:10.11
         env:
-          WP_PATH: /tmp/wordpress
-        run: |
-          mkdir -p "$WP_PATH"
-          wp core download --path="$WP_PATH"
-          wp config create --path="$WP_PATH" --dbname=wordpress --dbuser=root \
-            --dbpass=root --dbhost=127.0.0.1:3306 --skip-check
-          wp core install --path="$WP_PATH" --url=http://localhost:8080 \
-            --title="Importer tests" --admin_user=admin \
-            --admin_password=not-a-secret --admin_email=admin@example.org --skip-email
-          mkdir -p "$WP_PATH/wp-content/uploads"
-      - name: WordPress integration tests
-        env:
-          WORDPRESS_TEST_PATH: /tmp/wordpress
-          WORDPRESS_TEST_REQUIRED: "1"
-        run: python -m unittest tests.test_wordpress_integration -v
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/wordpress-integration
+        with:
+          wordpress: ${{ matrix.wordpress }}
 
   lint:
     runs-on: ubuntu-latest

@@ -57,6 +57,14 @@ path in `WORDPRESS_TEST_PATH` and a working `wp` command. Without both it
 skips with that message, so the normal unit-test command keeps working on a
 machine without WordPress.
 
+The same integration tests also run every week on a schedule against the
+latest WordPress release and against the coming version: the newest release
+candidate or beta when one exists, otherwise the nightly build. A failure
+against the coming version is reported by the scheduled run without blocking
+pull requests. The date tests call WordPress's own `bulk_edit_posts()` as an
+administrator, without the date-preservation plugin installed; they prove
+that bulk-publishing a Pending Review post keeps its original dates.
+
 The `wordpress` job also sets `WORDPRESS_TEST_REQUIRED=1`. With that
 variable set, a missing WordPress fails the run instead of skipping it, so
 the integration job cannot pass by not running anything. Leave it unset

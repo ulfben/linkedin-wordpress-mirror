@@ -1,0 +1,65 @@
+name: WordPress integration tests
+description: Install WordPress, the command and WP-CLI, then run the real-WordPress tests.
+
+inputs:
+  wordpress:
+    description: Which WordPress build to test: latest or coming.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12"
+    - name: Install PHP and WP-CLI
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y php8.3-cli php8.3-mysql php8.3-gd php8.3-xml php8.3-mbstring php8.3-curl php8.3-zip
+        curl -fsSL -o /tmp/wp-cli.phar https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+        sudo install -m 0755 /tmp/wp-cli.phar /usr/local/bin/wp
+        wp --info
+    - name: Install the command on the path
+      shell: bash
+      run: |
+        python -m pip wheel --no-deps --wheel-dir /tmp/linkedin-mirror-wheel .
+        sudo "$(command -v python)" -m venv /opt/linkedin-mirror/.venv
+        sudo /opt/linkedin-mirror/.venv/bin/pip install --no-index \
+          /tmp/linkedin-mirror-wheel/linkedin_wordpress_mirror-*.whl
+        sudo ln -sfn /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror \
+          /usr/local/bin/linkedin-wordpress-mirror
+        linkedin-wordpress-mirror --help >/dev/null
+    - name: Create the service account for the command test
+      shell: bash
+      run: |
+        getent passwd linkedin-mirror >/dev/null ||
+          sudo useradd --system --user-group --home-dir /nonexistent \
+            --shell /usr/sbin/nologin linkedin-mirror
+    - name: Install WordPress
+      shell: bash
+      env:
+        WP_PATH: /tmp/wordpress
+        WORDPRESS_SOURCE: ${{ inputs.wordpress }}
+      run: |
+        python3 .github/scripts/select_wordpress.py "$WORDPRESS_SOURCE" > /tmp/wordpress-source.env
+        cat /tmp/wordpress-source.env
+        version=$(sed -n 's/^version=//p' /tmp/wordpress-source.env)
+        download=$(sed -n 's/^download=//p' /tmp/wordpress-source.env)
+        mkdir -p "$WP_PATH"
+        wp core download "$download" --path="$WP_PATH"
+        echo "Testing WordPress $version"
+        wp core version --path="$WP_PATH"
+        wp config create --path="$WP_PATH" --dbname=wordpress --dbuser=root \
+          --dbpass=root --dbhost=127.0.0.1:3306 --skip-check
+        wp core install --path="$WP_PATH" --url=http://localhost:8080 \
+          --title="Importer tests" --admin_user=admin \
+          --admin_password=not-a-secret --admin_email=admin@example.org --skip-email
+        mkdir -p "$WP_PATH/wp-content/uploads"
+    - name: WordPress integration tests
+      shell: bash
+      env:
+        WORDPRESS_TEST_PATH: /tmp/wordpress
+        WORDPRESS_TEST_REQUIRED: "1"
+      run: python -m unittest tests.test_wordpress_integration -v

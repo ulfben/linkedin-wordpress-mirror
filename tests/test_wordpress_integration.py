@@ -1,4 +1,6 @@
+import base64
 import hashlib
+import json
 import os
 import pwd
 import shutil
@@ -7,7 +9,7 @@ import subprocess
 import tempfile
 import time
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from linkedin_mirror.model import ImageRef, Post
@@ -24,6 +26,8 @@ WORDPRESS_PATH = os.environ.get("WORDPRESS_TEST_PATH")
 WORDPRESS_REQUIRED = os.environ.get("WORDPRESS_TEST_REQUIRED", "").strip().lower() not in ("", "0", "false", "no")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 GALLERY_MARKER = "LINKEDIN-MIRROR-GALLERY-RAN"
+BULK_EDIT_HELPER = Path(__file__).resolve().parent / "wordpress" / "bulk_edit_posts.php"
+BULK_EDIT_MARKER = "--BULK-EDIT-JSON--"
 SERVICE_USER = "linkedin-mirror"
 EXTRA_GROUP = "www-data"
 COMMAND = shutil.which("linkedin-wordpress-mirror")
@@ -85,12 +89,26 @@ class WordPressIntegrationTests(unittest.TestCase):
         cls.author = int(cls.wp("user", "get", "admin", "--field=ID").stdout.strip())
         cls.category = int(cls.wp("option", "get", "default_category").stdout.strip())
         cls.tag = int(cls.wp("term", "create", "post_tag", f"lm-integration-{time.time_ns()}", "--porcelain").stdout)
+        original_timezone = cls.wp("option", "get", "timezone_string", check=False)
+        original_offset = cls.wp("option", "get", "gmt_offset", check=False)
+        original_permalinks = cls.wp("option", "get", "permalink_structure", check=False)
+        cls.original_timezone = original_timezone.stdout.strip() if original_timezone.returncode == 0 else ""
+        cls.original_offset = original_offset.stdout.strip() if original_offset.returncode == 0 else "0"
+        cls.original_permalinks = original_permalinks.stdout.strip() if original_permalinks.returncode == 0 else ""
+        cls.wp("option", "update", "timezone_string", "Asia/Tokyo")
+        cls.wp("option", "update", "gmt_offset", "9")
+        cls.wp("option", "update", "permalink_structure", "/%postname%/")
+        cls.wp("rewrite", "flush")
         cls.adapter = WordPress(cls.path, cls.author, cls.category, cls.tag)
 
     @classmethod
     def tearDownClass(cls):
         cls.wp("term", "delete", "post_tag", str(cls.tag), check=False)
         cls.mu_plugin.unlink(missing_ok=True)
+        cls.wp("option", "update", "timezone_string", cls.original_timezone, check=False)
+        cls.wp("option", "update", "gmt_offset", cls.original_offset, check=False)
+        cls.wp("option", "update", "permalink_structure", cls.original_permalinks, check=False)
+        cls.wp("rewrite", "flush", check=False)
 
     @classmethod
     def wp(cls, *args, check=True):
@@ -131,6 +149,39 @@ class WordPressIntegrationTests(unittest.TestCase):
         self.created_posts.append(post_id)
         return post_id
 
+    def create_backdated_post(self, *, status, title, local_date, gmt_date, urn):
+        result = self.wp(
+            "post",
+            "create",
+            "--post_type=post",
+            f"--post_status={status}",
+            f"--post_title={title}",
+            f"--post_date={local_date}",
+            f"--post_date_gmt={gmt_date}",
+            "--meta_input="
+            + json.dumps({"_linkedin_mirror_source": urn, "_linkedin_mirror_complete": "1"}),
+            "--porcelain",
+        )
+        post_id = int(result.stdout.strip())
+        self.created_posts.append(post_id)
+        return post_id
+
+    def bulk_edit(self, post_ids, status):
+        request = {
+            "admin": self.author,
+            "data": {
+                "action": "edit",
+                "post_type": "post",
+                "post_status": "all",
+                "post": [int(post_id) for post_id in post_ids],
+                "_status": status,
+                "bulk_edit": "Update",
+            },
+        }
+        encoded = base64.b64encode(json.dumps(request).encode()).decode()
+        result = self.wp("eval-file", str(BULK_EDIT_HELPER), encoded)
+        return json.loads(result.stdout.rsplit(BULK_EDIT_MARKER, 1)[1])
+
     def field(self, post_id, field):
         return self.wp("post", "get", str(post_id), f"--field={field}").stdout.strip()
 
@@ -146,6 +197,128 @@ class WordPressIntegrationTests(unittest.TestCase):
         path = directory / "tiny.png"
         shutil.copyfile(FIXTURES / "tiny.png", path)
         return path
+
+    def test_bulk_publishing_keeps_a_pending_review_imports_date_and_resets_a_draft(self):
+        installed_plugins = {
+            plugin["name"] for plugin in json.loads(self.wp("plugin", "list", "--format=json").stdout)
+        }
+        self.assertNotIn(
+            "linkedin-mirror-dates",
+            installed_plugins,
+            "The WordPress date tests must run without the LinkedIn Mirror Dates plugin installed.",
+        )
+
+        local_date = "2021-03-04 12:04:05"
+        gmt_date = "2021-03-04 03:04:05"
+        pending_title = f"Pending import {self.suffix}"
+        draft_title = f"Draft import {self.suffix}"
+        pending_id = self.create_backdated_post(
+            status="pending",
+            title=pending_title,
+            local_date=local_date,
+            gmt_date=gmt_date,
+            urn=f"urn:li:share:{int(self.suffix) + 10}",
+        )
+        draft_id = self.create_backdated_post(
+            status="draft",
+            title=draft_title,
+            local_date=local_date,
+            gmt_date=gmt_date,
+            urn=f"urn:li:share:{int(self.suffix) + 11}",
+        )
+        self.assertEqual(self.field(pending_id, "post_name"), "")
+        self.assertEqual(self.field(draft_id, "post_name"), "")
+
+        before = datetime.now(UTC).replace(microsecond=0)
+        result = self.bulk_edit([pending_id, draft_id], "publish")
+        after = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=2)
+        self.assertEqual(result, {"updated": [pending_id, draft_id], "skipped": [], "locked": []})
+
+        self.assertEqual(self.field(pending_id, "post_status"), "publish")
+        self.assertEqual(
+            self.field(pending_id, "post_date"),
+            local_date,
+            "Bulk publishing a Pending Review post reset its local date: "
+            "bulk publishing no longer keeps the original dates.",
+        )
+        self.assertEqual(
+            self.field(pending_id, "post_date_gmt"),
+            gmt_date,
+            "Bulk publishing a Pending Review post reset its GMT date: "
+            "bulk publishing no longer keeps the original dates.",
+        )
+        expected_slug = f"pending-import-{self.suffix}"
+        self.assertEqual(
+            self.field(pending_id, "post_name"),
+            expected_slug,
+            "Bulk publishing a Pending Review post with an empty slug did not make a permalink from its title.",
+        )
+        permalink = self.wp("eval", f"echo get_permalink({pending_id});").stdout.strip()
+        self.assertIn(f"/{expected_slug}/", permalink)
+
+        self.assertEqual(self.field(draft_id, "post_status"), "publish")
+        draft_date_gmt = datetime.strptime(self.field(draft_id, "post_date_gmt"), "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=UTC
+        )
+        self.assertGreaterEqual(
+            draft_date_gmt,
+            before,
+            "Bulk publishing a Draft did not reset its date to now, so the date test is no longer "
+            "proving that bulk publishing keeps original dates only for Pending Review posts.",
+        )
+        self.assertLessEqual(
+            draft_date_gmt,
+            after,
+            "Bulk publishing a Draft did not reset its date to now, so the date test is no longer "
+            "proving that bulk publishing keeps original dates only for Pending Review posts.",
+        )
+
+    def test_bulk_editing_a_draft_to_pending_review_keeps_its_date_through_publication(self):
+        local_date = "2021-03-04 12:04:05"
+        gmt_date = "2021-03-04 03:04:05"
+        title = f"Finished draft {self.suffix}"
+        draft_id = self.create_backdated_post(
+            status="draft",
+            title=title,
+            local_date=local_date,
+            gmt_date=gmt_date,
+            urn=f"urn:li:share:{int(self.suffix) + 12}",
+        )
+        self.assertEqual(self.field(draft_id, "post_name"), "")
+
+        pending_result = self.bulk_edit([draft_id], "pending")
+        self.assertEqual(pending_result, {"updated": [draft_id], "skipped": [], "locked": []})
+        self.assertEqual(self.field(draft_id, "post_status"), "pending")
+        self.assertEqual(
+            self.field(draft_id, "post_date"),
+            local_date,
+            "Bulk editing a Draft to Pending Review reset its local date: "
+            "bulk publishing no longer keeps the original dates.",
+        )
+        self.assertEqual(
+            self.field(draft_id, "post_date_gmt"),
+            gmt_date,
+            "Bulk editing a Draft to Pending Review reset its GMT date: "
+            "bulk publishing no longer keeps the original dates.",
+        )
+        self.assertEqual(self.field(draft_id, "post_name"), "")
+
+        publish_result = self.bulk_edit([draft_id], "publish")
+        self.assertEqual(publish_result, {"updated": [draft_id], "skipped": [], "locked": []})
+        self.assertEqual(self.field(draft_id, "post_status"), "publish")
+        self.assertEqual(
+            self.field(draft_id, "post_date"),
+            local_date,
+            "Bulk publishing a post moved to Pending Review reset its local date: "
+            "bulk publishing no longer keeps the original dates.",
+        )
+        self.assertEqual(
+            self.field(draft_id, "post_date_gmt"),
+            gmt_date,
+            "Bulk publishing a post moved to Pending Review reset its GMT date: "
+            "bulk publishing no longer keeps the original dates.",
+        )
+        self.assertEqual(self.field(draft_id, "post_name"), f"finished-draft-{self.suffix}")
 
     def test_draft_media_duplicate_lookup_and_shortcode_escaping(self):
         image = ImageRef(f"urn:li:image:Fixture{self.suffix}", "Try [gallery] in alt text")
