@@ -90,6 +90,32 @@ class SettingsFileTests(unittest.TestCase):
             self.load(path)
         self.assertIn("Run it with sudo", str(caught.exception))
 
+    @unittest.skipIf(os.geteuid() == 0, "root can read a mode 000 file")
+    def test_a_unit_runs_when_only_root_can_read_the_default_file(self):
+        path = self.write("MIRROR_TOKEN=secret\n", mode=0o000)
+        unit_environment = {
+            "LINKEDIN_ORGANIZATION_URN": "urn:li:organization:123",
+            "MIRROR_STATE_DIR": str(self.root / "state"),
+        }
+        with (
+            patch("linkedin_mirror.settings.DEFAULT_SETTINGS_PATH", path),
+            patch.dict(os.environ, unit_environment, clear=True),
+            patch("sys.stdout", new=StringIO()) as output,
+        ):
+            self.assertEqual(main(["status"]), 0)
+        self.assertIn("counts", output.getvalue())
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read a mode 000 file")
+    def test_an_unreadable_default_file_still_says_to_use_sudo(self):
+        path = self.write("LINKEDIN_ORGANIZATION_URN=urn:li:organization:123\n", mode=0o000)
+        with (
+            patch("linkedin_mirror.settings.DEFAULT_SETTINGS_PATH", path),
+            patch.dict(os.environ, {}, clear=True),
+            patch("sys.stderr", new=StringIO()) as error,
+        ):
+            self.assertEqual(main(["status"]), 2)
+        self.assertIn("Run it with sudo", error.getvalue())
+
     def test_an_explicit_missing_file_is_an_error(self):
         with self.assertRaises(SettingsError) as caught:
             self.load(self.root / "missing")

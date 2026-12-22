@@ -60,6 +60,10 @@ def load_settings(
     ``path`` is the default systemd environment file unless ``--config`` named
     another one. A missing default file is allowed when the environment
     already has the settings; an explicitly named file must exist.
+
+    The same goes for a default file this user cannot read. systemd reads
+    ``EnvironmentFile=`` as root, so a unit may run with every setting it needs
+    and no access to the file they came from.
     """
     environment = os.environ if environ is None else environ
     explicit = path is not None
@@ -79,7 +83,8 @@ def load_settings(
         if explicit:
             raise SettingsError(f"Settings file {settings_path} does not exist.") from None
     except PermissionError:
-        raise SettingsError(f"Cannot read {settings_path}: permission denied. Run it with sudo.") from None
+        if explicit or root:
+            raise SettingsError(f"Cannot read {settings_path}: permission denied. Run it with sudo.") from None
     except IsADirectoryError:
         raise SettingsError(f"Cannot read {settings_path}: it is a directory.") from None
     except UnicodeDecodeError:
