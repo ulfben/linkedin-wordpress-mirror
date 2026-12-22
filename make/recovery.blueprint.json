@@ -6,18 +6,12 @@
       "module": "http:MakeRequest",
       "version": 4,
       "parameters": {
-        "authenticationType": "noAuth",
+        "authenticationType": "apiKeyConnection",
         "tlsType": ""
       },
       "mapper": {
         "url": "https://example.invalid/linkedin-mirror/prepare",
         "method": "post",
-        "headers": [
-          {
-            "name": "Authorization",
-            "value": "Bearer REPLACE_WITH_MIRROR_TOKEN"
-          }
-        ],
         "contentType": "json",
         "inputMethod": "jsonString",
         "jsonStringBodyContent": "{\"results\":{}}",
@@ -113,18 +107,12 @@
       "module": "http:MakeRequest",
       "version": 4,
       "parameters": {
-        "authenticationType": "noAuth",
+        "authenticationType": "apiKeyConnection",
         "tlsType": ""
       },
       "mapper": {
         "url": "https://example.invalid/linkedin-mirror/images",
         "method": "post",
-        "headers": [
-          {
-            "name": "Authorization",
-            "value": "Bearer REPLACE_WITH_MIRROR_TOKEN"
-          }
-        ],
         "contentType": "json",
         "inputMethod": "jsonString",
         "jsonStringBodyContent": "{{4.json}}",

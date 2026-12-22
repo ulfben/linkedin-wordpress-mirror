@@ -6,7 +6,6 @@ from pathlib import Path
 HERE = Path(__file__).parent
 API_VERSION = "202605"  # Select a currently supported version when configuring Make.
 BASE_URL = "https://example.invalid/linkedin-mirror"
-TOKEN = "REPLACE_WITH_MIRROR_TOKEN"
 
 
 def module(number, app, version, name, parameters=None, mapper=None, filter=None):
@@ -52,17 +51,17 @@ def send(number, name, endpoint, body):
     # The body is a JSON string built from earlier modules' JSON output. The
     # parsed response is available as `data`. Redirects are refused, so the
     # token only goes to the configured address.
-    # Select the actual server and token only in the imported scenario.
+    # The token is kept in a Make connection, not in the scenario. Select that
+    # connection and the actual server only in the imported scenario.
     return module(
         number,
         "http:MakeRequest",
         4,
         name,
-        {"authenticationType": "noAuth", "tlsType": ""},
+        {"authenticationType": "apiKeyConnection", "tlsType": ""},
         {
             "url": BASE_URL + endpoint,
             "method": "post",
-            "headers": [{"name": "Authorization", "value": "Bearer " + TOKEN}],
             "contentType": "json",
             "inputMethod": "jsonString",
             "jsonStringBodyContent": body,

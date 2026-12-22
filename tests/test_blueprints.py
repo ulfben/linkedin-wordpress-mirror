@@ -18,7 +18,8 @@ class BlueprintTests(unittest.TestCase):
             self.assertNotIn("__IMTCONN__", serialized)
             self.assertNotIn("custom-js", serialized)
             self.assertNotIn("wordpress:", serialized)
-            self.assertIn("REPLACE_WITH_MIRROR_TOKEN", serialized)
+            self.assertNotIn("apiKeyAccount", serialized)
+            self.assertNotIn("Bearer", serialized)
         self.assertEqual(main_bridge()["flow"][0]["parameters"]["limit"], 20)
 
     def test_every_call_to_the_receiver_uses_the_current_http_module(self):
@@ -27,6 +28,8 @@ class BlueprintTests(unittest.TestCase):
             self.assertEqual(len(modules), calls)
             for module in modules:
                 self.assertEqual((module["module"], module["version"]), ("http:MakeRequest", 4))
+                self.assertEqual(module["parameters"]["authenticationType"], "apiKeyConnection")
+                self.assertNotIn("headers", module["mapper"])
                 self.assertIs(module["mapper"]["parseResponse"], True)
                 self.assertIs(module["mapper"]["stopOnHttpError"], True)
                 self.assertIs(module["mapper"]["allowRedirects"], False)

@@ -33,8 +33,8 @@ in the repository, a screenshot or a shared Make blueprint.
    sudo systemctl restart linkedin-mirror-receiver.service
    ```
 
-4. Update the `Authorization` header in both HTTP modules of both Make
-   scenarios.
+4. In Make, create a connection with the new token, choose it in the HTTP
+   modules of all three scenarios, and delete the old connection.
 
 The old token stops working as soon as the receiver restarts. Until Make is
 updated, its requests get `401 Unauthorized`.
