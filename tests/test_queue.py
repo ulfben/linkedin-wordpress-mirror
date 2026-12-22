@@ -797,6 +797,85 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.queue.prepare({"results": {}})["image_batches"], [])
         self.assertIsNone(self.queue.claim())
 
+    def test_transient_image_status_retries_without_a_strike(self):
+        self.queue.prepare(batch(raw_post(images=(IMAGE,))))
+        unavailable = {"results": {IMAGE: {"id": IMAGE, "status": 503}}}
+        now = int(time.time())
+        for _ in range(3):
+            result = self.queue.supply_images(unavailable)
+            self.assertEqual(result["unavailable_images"], 1)
+            self.assertEqual(self.counts(), {"pending": 1})
+        with self.queue.connect() as db:
+            attempts = db.execute("SELECT unavailable_attempts FROM images").fetchone()[0]
+            job = db.execute("SELECT state, attempts, error, retry_at FROM jobs").fetchone()
+        self.assertEqual(attempts, 0)
+        self.assertEqual(job["state"], "pending")
+        self.assertEqual(job["attempts"], 0)
+        self.assertIn("temporarily unavailable", job["error"])
+        self.assertGreaterEqual(job["retry_at"], now + 60 - 1)
+        self.queue.supply_images(image_batch(IMAGE))
+        self.assertEqual(self.counts(), {"ready": 1})
+        with self.queue.connect() as db:
+            job = db.execute("SELECT error, retry_at FROM jobs").fetchone()
+        self.assertIsNone(job["error"])
+        self.assertEqual(job["retry_at"], 0)
+        self.assertIsNotNone(self.queue.claim())
+
+    def test_image_responses_leave_a_failed_import_waiting_for_its_retry(self):
+        later = int(time.time()) + 3600
+        failure = "create draft: WordPress is down"
+        for images in ((), (IMAGE,)):
+            with self.subTest(images=images):
+                queue = Queue(self.root / f"failed-{len(images)}.sqlite3", ORG)
+                queue.prepare(batch(raw_post(images=images)))
+                with queue.connect() as db:
+                    db.execute("UPDATE jobs SET attempts=2, error=?, retry_at=?", (failure, later))
+                queue.supply_images({"results": {IMAGE: {"id": IMAGE, "status": 503}}})
+                queue.supply_images(image_batch(IMAGE))
+                with queue.connect() as db:
+                    job = dict(db.execute("SELECT state, attempts, error, retry_at FROM jobs").fetchone())
+                self.assertEqual(job, {"state": "ready", "attempts": 2, "error": failure, "retry_at": later})
+
+    def test_transient_image_error_map_statuses_do_not_block(self):
+        for status in (429, 503, None):
+            with self.subTest(status=status):
+                queue = Queue(self.root / f"transient-{status}.sqlite3", ORG)
+                queue.prepare(batch(raw_post(images=(IMAGE,))))
+                error = {"results": {}, "errors": {IMAGE: {"message": "Temporarily unavailable"}}}
+                if status is not None:
+                    error["errors"][IMAGE]["status"] = status
+                for _ in range(3):
+                    result = queue.supply_images(error)
+                    self.assertEqual(result["unavailable_images"], 1)
+                self.assertEqual(queue.status()["counts"], {"pending": 1})
+                with queue.connect() as db:
+                    attempts = db.execute("SELECT unavailable_attempts FROM images").fetchone()[0]
+                self.assertEqual(attempts, 0)
+
+    def test_missing_image_status_is_transient(self):
+        self.queue.prepare(batch(raw_post(images=(IMAGE,))))
+        unavailable = {"results": {IMAGE: {"id": IMAGE}}}
+        for _ in range(3):
+            result = self.queue.supply_images(unavailable)
+            self.assertEqual(result["unavailable_images"], 1)
+        self.assertEqual(self.counts(), {"pending": 1})
+        with self.queue.connect() as db:
+            attempts = db.execute("SELECT unavailable_attempts FROM images").fetchone()[0]
+        self.assertEqual(attempts, 0)
+
+    def test_permanent_image_statuses_still_block_after_three(self):
+        for status in (403, 404, 410):
+            with self.subTest(status=status):
+                queue = Queue(self.root / f"permanent-{status}.sqlite3", ORG)
+                queue.prepare(batch(raw_post(images=(IMAGE,))))
+                unavailable = {"results": {IMAGE: {"id": IMAGE, "status": status}}}
+                for _ in range(3):
+                    queue.supply_images(unavailable)
+                self.assertEqual(queue.status()["counts"], {"blocked": 1})
+                with queue.connect() as db:
+                    attempts = db.execute("SELECT unavailable_attempts FROM images").fetchone()[0]
+                self.assertEqual(attempts, 3)
+
     def test_invalid_image_error_key_is_rejected_but_not_counted(self):
         self.queue.prepare(batch(raw_post(images=(IMAGE,))))
         error = {"results": {}, "errors": {"urn:li:image:Bad": {"status": 404}}}

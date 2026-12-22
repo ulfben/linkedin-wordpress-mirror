@@ -208,10 +208,13 @@ A post stays `pending` while an image row has no `url` and no
 The receiver accepts only image URLs that are HTTPS, on port 443, on a
 `*.licdn.com` or `*.licdn-ei.com` host, and not already expired. LinkedIn
 must return the image with `status: AVAILABLE` and a `downloadUrl`. Images
-larger than 25 MiB are rejected. If LinkedIn reports the image as
-unavailable on three separate runs, its job moves to `blocked` and stops
-asking for it. `/status` lists it under `blocked` with the image URN and
-LinkedIn's status. After the image becomes available, retry the job:
+larger than 25 MiB are rejected. A `429`, a `5xx`, or a missing status means
+LinkedIn's image service is having a temporary problem: the job records the
+error and waits out the normal retry backoff, and the failed answer does not
+count against the image. If LinkedIn reports a permanent status (such as
+`403`, `404` or `410`) on three separate runs, the job moves to `blocked`
+and stops asking for it. `/status` lists it under `blocked` with the image
+URN and LinkedIn's status. After the image becomes available, retry the job:
 
 ```sh
 linkedin-wordpress-mirror retry urn:li:share:1234567890
