@@ -79,7 +79,7 @@ See the [deployment instructions](docs/deployment.md) for the full setup,
 [troubleshooting](docs/troubleshooting.md) for common failures, and
 [security](SECURITY.md) for the bridge token and network setup.
 
-The [roadmap](docs/roadmap.md) lists planned work.
+The [roadmap](docs/roadmap.md) says what the project is meant to be, how it is developed and what comes next.
 
 ## Tests
 
