@@ -13,6 +13,7 @@ from linkedin_mirror.render import Attachment, render_post
 from linkedin_mirror.wordpress import WordPress, WordPressError
 
 WORDPRESS_PATH = os.environ.get("WORDPRESS_TEST_PATH")
+WORDPRESS_REQUIRED = os.environ.get("WORDPRESS_TEST_REQUIRED", "").strip().lower() not in ("", "0", "false", "no")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 GALLERY_MARKER = "LINKEDIN-MIRROR-GALLERY-RAN"
 
@@ -37,12 +38,17 @@ def wordpress_is_ready() -> bool:
 
 
 @unittest.skipUnless(
-    wordpress_is_ready(),
+    wordpress_is_ready() or WORDPRESS_REQUIRED,
     "WORDPRESS_TEST_PATH is not set or WordPress/WP-CLI is unavailable; run tests/wordpress/run-local.sh or use CI",
 )
 class WordPressIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not wordpress_is_ready():
+            raise AssertionError(
+                "WORDPRESS_TEST_REQUIRED is set but WordPress is not available; "
+                "set WORDPRESS_TEST_PATH to an installed WordPress and put wp on PATH"
+            )
         cls.path = str(Path(WORDPRESS_PATH or "").resolve())
         mu_plugins = Path(cls.path) / "wp-content" / "mu-plugins"
         mu_plugins.mkdir(parents=True, exist_ok=True)

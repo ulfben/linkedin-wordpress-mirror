@@ -21,7 +21,7 @@ Run this block from the root of the repository before pushing; it matches
 CI:
 
 ```sh
-python -m coverage run --branch -m unittest discover -s tests -v
+python -m coverage run --branch --source=linkedin_mirror -m unittest discover -s tests -v
 python -m coverage report --show-missing
 ruff check .
 ruff format --check .
@@ -56,6 +56,11 @@ against a disposable WordPress installation. The module needs a WordPress
 path in `WORDPRESS_TEST_PATH` and a working `wp` command. Without both it
 skips with that message, so the normal unit-test command keeps working on a
 machine without WordPress.
+
+The `wordpress` job also sets `WORDPRESS_TEST_REQUIRED=1`. With that
+variable set, a missing WordPress fails the run instead of skipping it, so
+the integration job cannot pass by not running anything. Leave it unset
+locally; `tests/test_wordpress_switch.py` checks both modes.
 
 To run the same module locally, with Docker:
 
