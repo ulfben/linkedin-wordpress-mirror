@@ -170,6 +170,39 @@ Help an operator see what happened and install a known version.
 - [ ] The project has a version number, a changelog, a first tagged release,
       and install and upgrade instructions that use tags.
 
+## Before the first release
+
+Fixes from an outside review, each with a test that fails without it.
+
+- [x] A draft is completed only when the importer can prove it started it;
+      an unfinished draft carries a reserved placeholder slug until it is
+      finished, so a legacy draft found by slug or attribution is left alone.
+      [#49](https://github.com/ulfben/linkedin-wordpress-mirror/pull/49)
+- [x] A queue migration runs under one write lock, so two processes opening
+      an old queue at the same moment cannot both migrate it.
+      [#50](https://github.com/ulfben/linkedin-wordpress-mirror/pull/50)
+- [x] Transient image failures, such as `429`, `5xx` and a missing status,
+      are retried with the existing backoff instead of counting towards the
+      three-strike block.
+      [#51](https://github.com/ulfben/linkedin-wordpress-mirror/pull/51)
+- [x] A successful acquisition of a rejected post clears its stale rejection
+      record.
+      [#52](https://github.com/ulfben/linkedin-wordpress-mirror/pull/52)
+- [x] A cached attachment is confirmed against WordPress before reuse; if it
+      was deleted there, the image is imported again.
+      [#54](https://github.com/ulfben/linkedin-wordpress-mirror/pull/54)
+- [x] Shortcodes cannot run from image alt text or media URLs.
+      [#55](https://github.com/ulfben/linkedin-wordpress-mirror/pull/55)
+- [x] One absolute deadline bounds each HTTP request, including servers that
+      trickle headers one byte at a time.
+      [#56](https://github.com/ulfben/linkedin-wordpress-mirror/pull/56)
+- [x] Internal errors get a generic HTTP response; only validation messages
+      meant for the caller reach it.
+      [#57](https://github.com/ulfben/linkedin-wordpress-mirror/pull/57)
+- [x] The WordPress integration job fails instead of skipping when WordPress
+      is missing, and coverage measures the application alone.
+      [#58](https://github.com/ulfben/linkedin-wordpress-mirror/pull/58)
+
 ## 9. Under consideration
 
 Not planned yet; each needs a decision first.
