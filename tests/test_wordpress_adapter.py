@@ -129,6 +129,46 @@ class WordPressAdapterTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Multiple WordPress posts match this LinkedIn source", result.stderr)
 
+    def test_reconcile_returns_post_states_and_omits_missing_ids(self):
+        self.assertEqual(
+            self.call("deleted", action="reconcile", ids=[42, 43]),
+            {
+                "posts": [
+                    {
+                        "id": 42,
+                        "status": "draft",
+                        "source": "urn:li:share:1000000000000000000",
+                    }
+                ],
+                "sources": [],
+                "imports": [],
+                "next_id": None,
+            },
+        )
+
+    def test_reconcile_lists_sources_and_finished_imports(self):
+        self.assertEqual(
+            self.call(
+                "reconcile_sources",
+                action="reconcile",
+                urns=["urn:li:share:1000000000000000000"],
+            )["sources"],
+            [
+                {
+                    "urn": "urn:li:share:1000000000000000000",
+                    "id": 42,
+                    "status": "draft",
+                }
+            ],
+        )
+        self.assertEqual(
+            self.call("reconcile_imports", action="reconcile", after_id=0, limit=100)["imports"],
+            [
+                {"id": 42, "urn": "urn:li:share:1000000000000000000"},
+                {"id": 43, "urn": "urn:li:share:1000000000000000003"},
+            ],
+        )
+
 
 class WordPressCommandTests(unittest.TestCase):
     def fake_wp(self, directory, body):
