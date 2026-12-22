@@ -59,7 +59,7 @@ Getting content out of LinkedIn is one thing. Turning it into halfway decent Wor
 - **Titles:** Post titles are derived from the opening lines of the original text.
 - **Dates:** Posts retain their original publication dates, rather than the date they were imported.
 - **Recovery:** An independent Make scenario can renew expired image download URLs and recover unfinished imports, even when there are no new LinkedIn posts.
-- **Fetching one post:** A Make scenario collects posts requested with `linkedin-wordpress-mirror fetch`. Run it by hand when you need one post back.
+- **Fetching one post:** A Make scenario collects posts requested with `sudo linkedin-wordpress-mirror fetch`. Run it by hand when you need one post back.
 
 Once a post has been successfully imported, the importer retains its LinkedIn identifier and WordPress post ID, but discards the temporary content and download URLs.
 
