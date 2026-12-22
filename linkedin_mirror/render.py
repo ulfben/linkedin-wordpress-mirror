@@ -6,7 +6,15 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from .links import link_resolver, linkify
 from .model import ORGANIZATION_URN, Post
-from .text import URL_PATTERN, Mention, html_inline, html_text, little_tokens, parse_little, person_tag_list
+from .text import (
+    URL_PATTERN,
+    Mention,
+    html_inline,
+    html_url,
+    little_tokens,
+    parse_little,
+    person_tag_list,
+)
 
 PLAIN_PARAGRAPH = re.compile(r"<!-- wp:paragraph -->\n<p>(.*?)</p>\n<!-- /wp:paragraph -->", re.DOTALL)
 EMBED_ATTRIBUTES = re.compile(r"<!-- wp:embed (\{.*?\}) -->", re.DOTALL)
@@ -125,11 +133,11 @@ class Attachment:
 def image_block(attachment: Attachment, alt: str) -> str:
     if attachment.id <= 0 or not re.match(r"https?://[^\s]+\Z", attachment.url, re.I):
         raise ValueError("Invalid WordPress media response")
-    url = html_text(attachment.url)
+    url = html_url(attachment.url)
     return (
         f'<!-- wp:image {{"id":{attachment.id},"sizeSlug":"full","linkDestination":"media"}} -->\n'
         f'<figure class="wp-block-image size-full"><a href="{url}"><img src="{url}" '
-        f'alt="{html_text(alt)}" class="wp-image-{attachment.id}"/></a></figure>\n<!-- /wp:image -->'
+        f'alt="{html_inline(alt)}" class="wp-image-{attachment.id}"/></a></figure>\n<!-- /wp:image -->'
     )
 
 

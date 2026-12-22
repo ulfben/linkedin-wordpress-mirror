@@ -87,6 +87,18 @@ class TransformTests(unittest.TestCase):
         self.assertNotIn('href="https://example.test/[gallery]"', html)
         self.assertIn('href="https://example.test/a?x=1&amp;y=2%5Bb%5D"', html)
 
+    def test_square_brackets_in_image_alt_and_urls_are_not_shortcodes(self):
+        post = parse_post(
+            raw_post(images=(IMAGE,), content={"media": {"id": IMAGE, "altText": "A [gallery] caption"}}),
+            ORG,
+        )
+        attachment = Attachment(IMAGE, 42, "https://example.test/a[gallery].jpg?x=1&y=2")
+        _, html, _ = render_post(post, [attachment])
+        self.assertIn('alt="A &#91;gallery&#93; caption"', html)
+        self.assertIn('href="https://example.test/a%5Bgallery%5D.jpg?x=1&amp;y=2"', html)
+        self.assertIn('src="https://example.test/a%5Bgallery%5D.jpg?x=1&amp;y=2"', html)
+        self.assertNotIn("[gallery]", html)
+
     def test_organization_links_and_person_tag_omission(self):
         commentary = (
             "Organized by @[Science & Games](urn:li:organization:123) and @[Alex Example](urn:li:person:friend).\n\n"
