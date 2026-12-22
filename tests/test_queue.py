@@ -1,4 +1,5 @@
 import json
+import multiprocessing
 import os
 import sqlite3
 import sys
@@ -38,6 +39,35 @@ CREATE TABLE images (
 CREATE INDEX images_urn ON images(urn);
 PRAGMA user_version=3;
 """
+
+
+def record_migration(log_path, target, migration):
+    """Wrap a migration so a test can see how often it actually runs."""
+
+    def wrapped(db):
+        fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, f"{target}\n".encode())
+        finally:
+            os.close(fd)
+        migration(db)
+
+    return wrapped
+
+
+def open_queue_in_process(path, ready, results, migration_log=None):
+    if migration_log is not None:
+        queue_module.MIGRATIONS = [
+            (target, record_migration(migration_log, target, migration))
+            for target, migration in queue_module.MIGRATIONS
+        ]
+    try:
+        ready.wait()
+        Queue(Path(path), ORG)
+    except BaseException as exc:  # pragma: no cover - reported through results
+        results.put(f"{type(exc).__name__}: {exc}")
+    else:
+        results.put(None)
 
 
 def batch(*posts):
@@ -126,6 +156,109 @@ class QueueTests(unittest.TestCase):
             os.umask(previous)
         self.assertEqual(queue.path.parent.stat().st_mode & 0o777, 0o700)
         self.assertEqual(queue.path.stat().st_mode & 0o777, 0o600)
+
+    def _concurrent_open(self, path):
+        log = self.root / "migrations.log"
+        ctx = multiprocessing.get_context("fork")
+        ready = ctx.Event()
+        results = ctx.Queue()
+        processes = [
+            ctx.Process(target=open_queue_in_process, args=(str(path), ready, results, str(log))) for _ in range(2)
+        ]
+        for process in processes:
+            process.start()
+        # Hold the write lock until both processes have started, so both read
+        # the old version before either can migrate. Without the version read
+        # inside the lock, each then starts every migration from scratch.
+        lock = sqlite3.connect(path, timeout=15)
+        lock.execute("BEGIN IMMEDIATE")
+        try:
+            ready.set()
+            time.sleep(0.4)
+        finally:
+            lock.commit()
+            lock.close()
+        for process in processes:
+            process.join(20)
+        errors = [results.get(timeout=2) for _ in processes]
+        self.assertEqual([process.exitcode for process in processes], [0, 0])
+        self.assertEqual(errors, [None, None])
+        self.assertTrue(log.exists(), "no migration ran")
+        return [line for line in log.read_text().splitlines() if line]
+
+    def test_two_processes_opening_a_version_1_queue_migrate_once(self):
+        path = self.root / "concurrent-v1.sqlite3"
+        db = sqlite3.connect(path)
+        db.executescript("""
+            CREATE TABLE jobs (
+                urn TEXT PRIMARY KEY, payload TEXT, published_ms INTEGER NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('pending','ready','processing','imported')),
+                wp_id INTEGER, error TEXT, retry_at INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE images (
+                post_urn TEXT NOT NULL REFERENCES jobs(urn) ON DELETE CASCADE,
+                position INTEGER NOT NULL, urn TEXT NOT NULL, url TEXT, expires INTEGER,
+                attachment_id INTEGER, attachment_url TEXT, alt_text TEXT,
+                PRIMARY KEY (post_urn, position)
+            );
+        """)
+        db.execute(
+            "INSERT INTO jobs (urn,payload,published_ms,state) VALUES (?,?,?,?)",
+            (URN, json.dumps(raw_post(images=(IMAGE,))), 1669550430000, "pending"),
+        )
+        db.execute(
+            "INSERT INTO images (post_urn,position,urn,url) VALUES (?,?,?,?)",
+            (URN, 1, IMAGE, "https://media.licdn.com/example.jpg"),
+        )
+        db.commit()
+        db.close()
+
+        self.assertEqual(self._concurrent_open(path), ["2", "3", "4"])
+
+        db = sqlite3.connect(path)
+        try:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(
+                [tuple(row) for row in db.execute("SELECT urn, state, attempts FROM jobs")],
+                [(URN, "pending", 0)],
+            )
+            self.assertEqual(
+                [tuple(row) for row in db.execute("SELECT urn, position FROM images")],
+                [(IMAGE, 1)],
+            )
+        finally:
+            db.close()
+
+    def test_two_processes_opening_a_version_3_queue_keep_attempts_and_migrate_once(self):
+        path = self.root / "concurrent-v3.sqlite3"
+        db = sqlite3.connect(path)
+        db.executescript(VERSION_3_SCHEMA)
+        db.execute(
+            "INSERT INTO jobs (urn,payload,published_ms,state,error,retry_at,attempts) VALUES (?,?,?,?,?,?,?)",
+            (URN, json.dumps(raw_post(images=(IMAGE,))), 1669550430000, "failed", "import: RuntimeError", 0, 4),
+        )
+        db.execute(
+            "INSERT INTO images (post_urn,position,urn,url,unavailable_attempts) VALUES (?,?,?,?,?)",
+            (URN, 1, IMAGE, "https://media.licdn.com/example.jpg", 2),
+        )
+        db.commit()
+        db.close()
+
+        self.assertEqual(self._concurrent_open(path), ["4"])
+
+        db = sqlite3.connect(path)
+        try:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(
+                [tuple(row) for row in db.execute("SELECT urn, state, attempts FROM jobs")],
+                [(URN, "failed", 4)],
+            )
+            self.assertEqual(
+                [tuple(row) for row in db.execute("SELECT urn, unavailable_attempts FROM images")],
+                [(IMAGE, 2)],
+            )
+        finally:
+            db.close()
 
     def test_text_only_draft_and_dedup(self):
         self.assertEqual(self.queue.prepare(batch(raw_post()))["image_batches"], [])

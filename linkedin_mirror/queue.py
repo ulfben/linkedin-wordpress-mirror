@@ -281,7 +281,14 @@ MIGRATIONS = [
 ]
 
 
-def _run_migration(db: sqlite3.Connection, target: int, migration) -> None:
+def _migrate(db: sqlite3.Connection) -> None:
+    """Bring the database to the current schema under one write lock.
+
+    Reading the version and running every migration in the same
+    ``BEGIN IMMEDIATE`` transaction means two processes opening an old queue
+    at the same time cannot both start from the same old version: the second
+    waits for the lock, then sees the version the first wrote.
+    """
     # Foreign keys are a connection setting, not a transactional one, so turn
     # them off before BEGIN; otherwise the jobs table rebuild would cascade
     # into images. Restore the connection's normal setting afterwards.
@@ -289,8 +296,15 @@ def _run_migration(db: sqlite3.Connection, target: int, migration) -> None:
     try:
         db.execute("BEGIN IMMEDIATE")
         try:
-            migration(db)
-            db.execute(f"PRAGMA user_version={target}")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
+                version = _infer_version(db)
+            if version > SCHEMA_VERSION:
+                raise RuntimeError(f"Queue schema version {version} is newer than this code ({SCHEMA_VERSION})")
+            for target, migration in MIGRATIONS:
+                if target > version:
+                    migration(db)
+                    db.execute(f"PRAGMA user_version={target}")
         except BaseException:
             db.execute("ROLLBACK")
             raise
@@ -308,18 +322,7 @@ class Queue:
         path.parent.chmod(0o700)
         with self.connect() as db:
             path.chmod(0o600)
-            self._migrate(db)
-
-    @staticmethod
-    def _migrate(db: sqlite3.Connection) -> None:
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0:
-            version = _infer_version(db)
-        if version > SCHEMA_VERSION:
-            raise RuntimeError(f"Queue schema version {version} is newer than this code ({SCHEMA_VERSION})")
-        for target, migration in MIGRATIONS:
-            if target > version:
-                _run_migration(db, target, migration)
+            _migrate(db)
 
     @contextmanager
     def connect(self):
