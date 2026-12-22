@@ -3,7 +3,7 @@ description: Install WordPress, the command and WP-CLI, then run the real-WordPr
 
 inputs:
   wordpress:
-    description: Which WordPress build to test: latest or coming.
+    description: "Which WordPress build to test: latest or coming."
     required: true
 
 runs:

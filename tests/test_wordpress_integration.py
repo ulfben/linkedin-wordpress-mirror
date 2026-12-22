@@ -158,8 +158,7 @@ class WordPressIntegrationTests(unittest.TestCase):
             f"--post_title={title}",
             f"--post_date={local_date}",
             f"--post_date_gmt={gmt_date}",
-            "--meta_input="
-            + json.dumps({"_linkedin_mirror_source": urn, "_linkedin_mirror_complete": "1"}),
+            "--meta_input=" + json.dumps({"_linkedin_mirror_source": urn, "_linkedin_mirror_complete": "1"}),
             "--porcelain",
         )
         post_id = int(result.stdout.strip())
@@ -199,9 +198,7 @@ class WordPressIntegrationTests(unittest.TestCase):
         return path
 
     def test_bulk_publishing_keeps_a_pending_review_imports_date_and_resets_a_draft(self):
-        installed_plugins = {
-            plugin["name"] for plugin in json.loads(self.wp("plugin", "list", "--format=json").stdout)
-        }
+        installed_plugins = {plugin["name"] for plugin in json.loads(self.wp("plugin", "list", "--format=json").stdout)}
         self.assertNotIn(
             "linkedin-mirror-dates",
             installed_plugins,
