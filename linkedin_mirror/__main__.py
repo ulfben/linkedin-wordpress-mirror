@@ -11,6 +11,7 @@ from wsgiref.simple_server import make_server
 from . import doctor
 from .fetch import fetch_post
 from .model import ORGANIZATION_URN
+from .privileges import PrivilegeError, drop_privileges
 from .queue import Queue, ValidationError
 from .reconcile import compare, format_report
 from .settings import SettingsError, load_settings
@@ -171,8 +172,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         settings = load_settings(args.config)
-        os.environ.update(settings.values)
-    except SettingsError as exc:
+        if os.geteuid() == 0:
+            drop_privileges(settings.values)
+        else:
+            os.environ.update(settings.values)
+    except (SettingsError, PrivilegeError) as exc:
         print(f"linkedin-wordpress-mirror: {exc}", file=sys.stderr)
         return 2
     try:

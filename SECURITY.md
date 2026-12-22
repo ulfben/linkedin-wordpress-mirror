@@ -57,7 +57,8 @@ drafts. It cannot publish them.
   them. Build the virtual environment as root, and run `git pull` and `pip`
   as root when updating.
 - `/etc/linkedin-mirror/environment`: owned by root, group-readable by the
-  service user, mode `640`.
+  service user, mode `640`. A command started as root refuses it if anyone
+  else owns it or group or others can write to it.
 - `MIRROR_STATE_DIR`: mode `700`, owned by the service user. `queue.sqlite3`
   is mode `600`.
 - The receiver unit sets `UMask=0077`. The worker sets `UMask=0027` so media
@@ -77,6 +78,12 @@ directory and `wp-content/uploads`; WordPress core and the application
 checkout stay read-only. The worker sets `WP_CLI_CACHE_DIR` under the state
 directory because its root-owned home is not writable.
 
+The worker's `SupplementaryGroups=www-data` is the only long-lived process
+that receives the web server's group. The receiver unit deliberately has no
+`SupplementaryGroups=`, so the internet-facing process cannot read a
+`wp-config.php` that only that group can read. A command run by hand gets the
+same group through `MIRROR_GROUPS=www-data`.
+
 The state directory holds `queue.sqlite3`, which contains the LinkedIn source
 URN, post metadata, image download URLs, WordPress IDs and any stored error
 class. Imported jobs discard their payload and image rows and clear signed
@@ -88,7 +95,9 @@ user or moving the directory.
 
 The worker account needs to read the WordPress installation, run WP-CLI and
 write `wp-content/uploads`. Give it only the access WordPress needs; do not
-run the receiver or worker as root. The receiver needs only the state
+run the receiver or worker as root. The one exception is the installed
+`linkedin-wordpress-mirror` command: it may be started with `sudo`, but it
+drops root before it does any work. The receiver needs only the state
 directory and its loopback socket.
 
 The receiver and worker can share one account. A separate receiver account is
@@ -96,6 +105,28 @@ optional and only worth it when the receiver is exposed beyond loopback: it
 costs two accounts, a shared group on the state directory, and a token both
 can read, and the queue's `700` directory and `600` database would have to be
 relaxed before the two accounts could share them.
+
+## What runs as root
+
+`sudo linkedin-wordpress-mirror` starts as root only long enough to read the
+settings file and prove that its owner and mode are safe. It then resolves
+`MIRROR_USER` and `MIRROR_GROUPS`, sets the supplementary groups, the group
+and the user, and checks that the real, effective and saved user IDs all
+changed. An unknown user or group, or any user or group ID `0`, stops the
+command while it is still safe to do so; there is no option to keep running
+as root.
+
+Only then does the command open the queue, run WP-CLI or create a file. The
+environment is replaced by the settings plus `HOME`, `USER`, `LOGNAME` and a
+fixed `PATH`, the working directory becomes `/`, and the worker's `0027`
+umask is set. `serve` and `work` use the same path when started with `sudo`;
+the normal units start them as the service user already.
+
+A command run by hand is **not** inside the systemd unit's sandbox. It has
+the service user's own permissions and groups, but not `ProtectSystem`,
+`ProtectHome`, `PrivateTmp`, the unit's `ReadWritePaths` or the rest of the
+unit hardening. Use the units for routine work; use the command for checks,
+`fetch`, `reconcile`, `retry`, `status` and `report`.
 
 ## Content from LinkedIn is untrusted
 

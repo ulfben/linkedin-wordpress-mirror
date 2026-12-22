@@ -20,6 +20,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Create the service account for privilege tests
+        run: |
+          getent passwd linkedin-mirror >/dev/null ||
+            sudo useradd --system --user-group --home-dir /nonexistent \
+              --shell /usr/sbin/nologin linkedin-mirror
       - name: Install coverage
         if: matrix.python-version == '3.12'
         run: python -m pip install 'coverage>=7'
@@ -95,9 +100,14 @@ jobs:
       - run: |
           python -m pip install --upgrade pip
           python -m pip install -e .
+      - name: Create the service account for the command test
+        run: |
+          getent passwd linkedin-mirror >/dev/null ||
+            sudo useradd --system --user-group --home-dir /nonexistent \
+              --shell /usr/sbin/nologin linkedin-mirror
       - name: Install WordPress
         env:
-          WP_PATH: ${{ runner.temp }}/wordpress
+          WP_PATH: /tmp/wordpress
         run: |
           mkdir -p "$WP_PATH"
           wp core download --path="$WP_PATH"
@@ -109,7 +119,7 @@ jobs:
           mkdir -p "$WP_PATH/wp-content/uploads"
       - name: WordPress integration tests
         env:
-          WORDPRESS_TEST_PATH: ${{ runner.temp }}/wordpress
+          WORDPRESS_TEST_PATH: /tmp/wordpress
           WORDPRESS_TEST_REQUIRED: "1"
         run: python -m unittest tests.test_wordpress_integration -v
 
