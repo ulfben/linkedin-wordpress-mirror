@@ -6,6 +6,8 @@ So I built a tool to bring it home.
 
 LinkedIn WordPress Mirror imports an organisation's LinkedIn posts into WordPress, complete with locally stored images, formatted text, video embeds and original publication dates. It can both keep up with new posts and work through years of existing content.
 
+It only imports posts from LinkedIn pages you administer, through LinkedIn's official API. No scraping.
+
 It's currently running at the Department of Game Design at Uppsala University, where we're using it to recover our LinkedIn back catalogue.
 
 **[See the results on our website!](https://game.speldesign.uu.se/tag/linkedin/)**

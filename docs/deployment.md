@@ -474,9 +474,6 @@ few times and check:
 - **Make credits:** note how many credits a run used, so you know what a
   nightly run of 20 posts will cost.
 
-Think about how long you want to keep the imported posts: LinkedIn's terms
-may limit how long you keep content from their platform.
-
 ## 5. Schedule both scenarios
 
 When those checks pass, set **Limit** in **Watch organization
