@@ -81,11 +81,17 @@ makes these rules matter more:
 
 ## Before 1.0
 
-- [ ] **Fetch a chosen post.** Ask for one post by its LinkedIn URN, to
+- [x] **Fetch a chosen post.** Ask for one post by its LinkedIn URN, to
       recover a rejected or deleted one without starting the import over.
-- [ ] **Compare the queue with WordPress.** List what differs after a restore
+      [#62](https://github.com/ulfben/linkedin-wordpress-mirror/pull/62)
+- [x] **Compare the queue with WordPress.** List what differs after a restore
       or a deletion. It only reports: an editor may have deleted a draft on
       purpose, so nothing is imported again unless someone asks for it.
+      [#62](https://github.com/ulfben/linkedin-wordpress-mirror/pull/62)
+- [x] **Run it like any other command.** `sudo linkedin-wordpress-mirror`
+      reads the service settings, adopts the worker's user and groups, and
+      gives up root before doing any work.
+      [#63](https://github.com/ulfben/linkedin-wordpress-mirror/pull/63)
 - [ ] **A trial on our own site.** The version to be released first imports
       real posts there for several nights.
 - [ ] **A tagged release.** A changelog, and install and upgrade instructions
