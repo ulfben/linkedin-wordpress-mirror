@@ -52,7 +52,7 @@ class TestWpdb {
         }
         if (strpos($query, '_linkedin_mirror_source') !== false) {
             if ($case === 'reconcile_sources') {
-                return [(object) ['ID' => 42, 'post_status' => 'draft']];
+                return [(object) ['ID' => 42, 'post_status' => 'pending']];
             }
             return [];
         }
@@ -64,6 +64,7 @@ $wpdb = new TestWpdb();
 $test_filter = null;
 $case = getenv('LM_TEST_CASE');
 $test_complete = $case === 'existing' ? '1' : '';
+$test_post_status = in_array($case, ['published_legacy', 'pending'], true) ? ($case === 'pending' ? 'pending' : 'publish') : 'draft';
 $test_source = in_array($case, ['slug', 'content', 'content_duplicate', 'published_legacy'], true) ? '' : TEST_SOURCE;
 $test_post_name = 'test-a-readable-title';
 if (in_array($case, ['legacy', 'slug', 'published_legacy'], true)) {
@@ -73,19 +74,19 @@ if (in_array($case, ['legacy', 'slug', 'published_legacy'], true)) {
 }
 
 function get_post($id) {
-    global $test_post_name;
+    global $test_post_name, $test_post_status;
     if (getenv('LM_TEST_CASE') === 'deleted' && $id === 43) {
         return null;
     }
     return (object) [
         'ID' => $id,
-        'post_status' => 'draft',
+        'post_status' => $test_post_status,
         'post_name' => $id === 42 ? $test_post_name : 'some-other-post',
         'post_content' => '',
     ];
 }
 function get_post_field($field, $id) { return get_post($id)->$field; }
-function get_post_status($id) { return getenv('LM_TEST_CASE') === 'published_legacy' ? 'publish' : 'draft'; }
+function get_post_status($id) { global $test_post_status; return $test_post_status; }
 function get_post_meta($id, $key, $single) {
     global $test_complete, $test_source;
     if ($key === '_linkedin_mirror_source') {
@@ -167,6 +168,9 @@ function wp_insert_post($postarr, $error) {
 
 function wp_update_post($postarr, $wp_error) {
     global $test_complete, $test_post_name;
+    if (($postarr['post_status'] ?? null) !== 'pending') {
+        throw new RuntimeException('Completing a draft must move it to Pending Review in the same update.');
+    }
     if (($postarr['ID'] ?? null) !== 42 || ($postarr['post_name'] ?? null) !== '') {
         throw new RuntimeException('Completing a draft must leave the slug empty for WordPress to generate.');
     }

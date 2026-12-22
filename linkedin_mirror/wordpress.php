@@ -87,7 +87,8 @@ function lm_find_post($urn, $slug) {
         // unfinished: one carrying the reserved placeholder slug, or one from
         // an older version carrying the source metadata but no completion
         // marker. A draft found only by its final slug or attribution is a
-        // finished legacy import and must not be modified.
+        // finished legacy import and must not be modified. Any other status,
+        // including Pending Review, is finished and is left alone as well.
         $name = get_post_field('post_name', $id);
         $owned = $name === lm_pending_slug($urn)
             || (get_post_meta($id, '_linkedin_mirror_source', true) === $urn
@@ -223,11 +224,12 @@ function lm_create_draft($input) {
     if ((int) get_post_thumbnail_id($id) !== $featured) {
         lm_fail('Could not set WordPress featured image');
     }
-    // Clear the placeholder in the same update that marks the draft finished.
-    // An empty slug lets WordPress generate the permalink from the final title
-    // when the draft is published.
+    // Clear the placeholder, mark the import finished and move it to Pending
+    // Review in the same update. An empty slug lets WordPress generate the
+    // permalink from the final title when the post is published.
     $done = wp_update_post(wp_slash([
         'ID' => (int) $id,
+        'post_status' => 'pending',
         'post_name' => '',
         'meta_input' => ['_linkedin_mirror_complete' => '1'],
     ]), true);

@@ -349,8 +349,11 @@ class WordPressIntegrationTests(unittest.TestCase):
         self.created_posts.append(bracketed_id)
 
         self.assertEqual(self.field(draft_id, "post_title"), title)
-        self.assertEqual(self.field(draft_id, "post_status"), "draft")
+        self.assertEqual(self.field(draft_id, "post_status"), "pending")
+        self.assertEqual(self.field(draft_id, "post_date"), "2022-11-27 20:20:30")
         self.assertEqual(self.field(draft_id, "post_date_gmt"), "2022-11-27 11:20:30")
+        self.assertNotEqual(self.field(draft_id, "post_modified"), "2022-11-27 20:20:30")
+        self.assertNotEqual(self.field(draft_id, "post_modified_gmt"), "2022-11-27 11:20:30")
         self.assertEqual(int(self.field(draft_id, "post_author")), self.author)
         self.assertEqual(self.term_ids(draft_id, "category"), {self.category})
         self.assertEqual(self.term_ids(draft_id, "post_tag"), {self.tag})
@@ -412,6 +415,9 @@ class WordPressIntegrationTests(unittest.TestCase):
 
         self.assertEqual(repaired_id, draft_id)
         self.assertEqual(self.field(repaired_id, "post_title"), title)
+        self.assertEqual(self.field(repaired_id, "post_status"), "pending")
+        self.assertEqual(self.field(repaired_id, "post_date"), "2022-11-27 20:20:30")
+        self.assertEqual(self.field(repaired_id, "post_date_gmt"), "2022-11-27 11:20:30")
         self.assertEqual(self.field(repaired_id, "post_name"), "")
         self.assertEqual(self.term_ids(repaired_id, "category"), {self.category})
         self.assertEqual(self.term_ids(repaired_id, "post_tag"), {self.tag})
@@ -421,6 +427,28 @@ class WordPressIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(
             self.wp("post", "meta", "get", str(repaired_id), "_linkedin_mirror_complete").stdout.strip(), "1"
+        )
+        self.assertEqual(
+            self.wp(
+                "post",
+                "list",
+                "--post_type=post",
+                "--meta_key=_linkedin_mirror_source",
+                f"--meta_value={post.urn}",
+                "--format=count",
+            ).stdout.strip(),
+            "1",
+        )
+        self.assertEqual(
+            self.wp(
+                "post",
+                "list",
+                "--post_type=attachment",
+                "--meta_key=_linkedin_mirror_image_source",
+                f"--meta_value={image.urn}",
+                "--format=count",
+            ).stdout.strip(),
+            "1",
         )
 
     def test_attribution_only_draft_is_legacy_and_untouched(self):
@@ -553,7 +581,7 @@ class WordPressIntegrationTests(unittest.TestCase):
         shutil.copyfile(FIXTURES / "tiny.png", path)
         return path, "png"
 
-    def test_requested_deleted_import_becomes_a_new_draft_without_a_duplicate_image(self):
+    def test_requested_deleted_import_becomes_a_new_pending_import_without_a_duplicate_image(self):
         state = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, state, ignore_errors=True)
         queue = Queue(state / "queue.sqlite3", TEST_ORG)
@@ -584,7 +612,7 @@ class WordPressIntegrationTests(unittest.TestCase):
         self.assertEqual(second["state"], "imported")
         self.assertNotEqual(second["wp_id"], first["wp_id"])
         self.created_posts.append(second["wp_id"])
-        self.assertEqual(self.field(second["wp_id"], "post_status"), "draft")
+        self.assertEqual(self.field(second["wp_id"], "post_status"), "pending")
         self.assertEqual(self.adapter.find_image(post, image, 1).id, attachment.id)
         count = self.wp(
             "post",
@@ -650,6 +678,7 @@ class WordPressIntegrationTests(unittest.TestCase):
                 }
 
         post_count = self.wp("post", "list", "--post_type=post", "--format=count").stdout.strip()
+        self.assertEqual(self.field(present_id, "post_status"), "pending")
         before_wordpress = wordpress_snapshot()
         before_queue = queue_snapshot()
 

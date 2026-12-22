@@ -104,7 +104,7 @@ class FetchCommandTests(unittest.TestCase):
     def test_imported_post_that_still_exists_refuses_and_names_the_id(self):
         self.queue.prepare(batch(raw_post()))
         self.queue.finish(URN, 42)
-        for status in ("draft", "publish", "future", "private"):
+        for status in ("pending", "draft", "publish", "future", "private"):
             with self.subTest(status=status):
                 self.wordpress.states[42] = {"id": 42, "status": status, "source": URN}
                 result = fetch_post(self.queue, self.wordpress, URN)
@@ -135,7 +135,7 @@ class FetchCommandTests(unittest.TestCase):
         self.queue.finish(URN, 42)
         with self.queue.connect() as db:
             db.execute("UPDATE jobs SET wp_id=NULL WHERE urn=?", (URN,))
-        self.wordpress.sources[URN] = [{"urn": URN, "id": 42, "status": "draft"}]
+        self.wordpress.sources[URN] = [{"urn": URN, "id": 42, "status": "pending"}]
         result = fetch_post(self.queue, self.wordpress, URN)
         self.assertFalse(result.ok)
         self.assertIn("42", result.message)

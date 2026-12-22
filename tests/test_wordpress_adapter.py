@@ -62,6 +62,25 @@ class WordPressAdapterTests(unittest.TestCase):
     def test_find_post_treats_a_published_legacy_import_as_complete(self):
         self.assertEqual(self.call("published_legacy", action="find_post"), {"id": 42, "complete": True})
 
+    def test_find_post_treats_a_pending_import_as_complete(self):
+        self.assertEqual(self.call("pending", action="find_post"), {"id": 42, "complete": True})
+
+    def test_create_draft_leaves_a_pending_import_untouched(self):
+        self.assertEqual(
+            self.call(
+                "pending",
+                action="create_draft",
+                title="A readable title",
+                content="Example",
+                date_gmt="2023-08-03 12:30:00",
+                author=1,
+                category=0,
+                tag=0,
+                featured_id=None,
+            ),
+            {"id": 42},
+        )
+
     def test_doctor_reports_the_configured_ids_and_uploads(self):
         self.assertEqual(
             self.call("doctor", action="doctor", author=1, category=2, tag=3),
@@ -157,7 +176,7 @@ class WordPressAdapterTests(unittest.TestCase):
                 {
                     "urn": "urn:li:share:1000000000000000000",
                     "id": 42,
-                    "status": "draft",
+                    "status": "pending",
                 }
             ],
         )

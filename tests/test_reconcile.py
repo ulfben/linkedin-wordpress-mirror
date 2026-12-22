@@ -80,9 +80,9 @@ class ReconcileTests(unittest.TestCase):
         wordpress = ReconcileWordPress(
             states={
                 12: {"id": 12, "status": "trash", "source": trashed},
-                13: {"id": 13, "status": "draft", "source": "urn:li:share:999"},
-                14: {"id": 14, "status": "publish", "source": present},
-                15: {"id": 15, "status": "draft", "source": ""},
+                13: {"id": 13, "status": "pending", "source": "urn:li:share:999"},
+                14: {"id": 14, "status": "pending", "source": present},
+                15: {"id": 15, "status": "pending", "source": ""},
             },
             imports=[
                 {"id": 14, "urn": present},
@@ -104,7 +104,7 @@ class ReconcileTests(unittest.TestCase):
         self.imported(urn, 21)
         with self.queue.connect() as db:
             db.execute("UPDATE jobs SET wp_id=NULL WHERE urn=?", (urn,))
-        wordpress = ReconcileWordPress(sources={urn: [{"urn": urn, "id": 21, "status": "draft"}]})
+        wordpress = ReconcileWordPress(sources={urn: [{"urn": urn, "id": 21, "status": "pending"}]})
         report = compare(self.queue, wordpress)
         self.assertEqual(report["counts"], {"missing": 0, "in_trash": 0, "reassigned": 0, "unknown_imports": 0})
         self.assertEqual(wordpress.post_state_calls, [])
@@ -115,7 +115,7 @@ class ReconcileTests(unittest.TestCase):
             self.queue.prepare(batch(raw_post(urn)))
             self.queue.finish(urn, index + 1)
         states = {
-            index: {"id": index, "status": "draft", "source": f"urn:li:share:{1000000000000100000 + index - 1}"}
+            index: {"id": index, "status": "pending", "source": f"urn:li:share:{1000000000000100000 + index - 1}"}
             for index in range(1, 206)
         }
         imports = [{"id": 1000 + index, "urn": f"urn:li:share:{1000000000000200000 + index}"} for index in range(205)]
@@ -143,7 +143,7 @@ class ReconcileTests(unittest.TestCase):
                 }
 
         before = snapshot()
-        report = compare(self.queue, ReconcileWordPress(states={31: {"id": 31, "status": "draft", "source": urn}}))
+        report = compare(self.queue, ReconcileWordPress(states={31: {"id": 31, "status": "pending", "source": urn}}))
         self.assertEqual(report["counts"], {"missing": 0, "in_trash": 0, "reassigned": 0, "unknown_imports": 0})
         self.assertEqual(snapshot(), before)
 
