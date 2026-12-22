@@ -240,8 +240,9 @@ reports `Multiple WordPress posts match this LinkedIn source`. The worker record
 operation and error text, but run the lookup by hand to see the full message.
 The job stays pending until it becomes `failed` or is retried.
 
-Inspect the drafts and their `_linkedin_mirror_source` metadata, keep one
-copy, and remove or merge the others deliberately. Media titles are derived
+Inspect the imported posts and their `_linkedin_mirror_source` metadata, keep
+one copy, and remove or merge the others deliberately. Media titles are derived
 from the post URN, image URN and position, so a retry normally finds its own
 attachment. A crash inside WordPress can still leave an unreferenced file in
-the Media Library; remove that file after checking that no draft uses it.
+the Media Library; remove that file after checking that no imported post uses
+it.

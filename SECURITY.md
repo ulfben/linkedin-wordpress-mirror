@@ -48,7 +48,7 @@ The proxy must forward the `Authorization` header.
 The receiver accepts only JSON POST bodies, rejects bodies larger than 4 MiB,
 and returns `404` for authenticated requests to unknown endpoints. A valid
 token can queue posts and image URLs and can make the worker create WordPress
-drafts. It cannot publish them.
+posts in Pending Review. It cannot publish them.
 
 ## File permissions
 
@@ -135,7 +135,7 @@ another service. The importer does not execute remote HTML or JavaScript.
 It escapes text for HTML, writes square brackets in text and link labels as
 HTML entities so they cannot become WordPress shortcodes, resolves links,
 builds WordPress blocks and imports images as media files. Treat every
-imported draft as untrusted until you have reviewed it.
+imported post as untrusted until you have reviewed it.
 
 One current limit matters:
 

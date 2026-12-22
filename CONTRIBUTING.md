@@ -59,7 +59,7 @@ latest WordPress release and against the coming version: the newest release
 candidate or beta when one exists, otherwise the nightly build. A failure
 against the coming version is reported by the scheduled run without blocking
 pull requests. The date tests call WordPress's own `bulk_edit_posts()` as an
-administrator, without the date-preservation plugin installed; they prove
+administrator, without any date-preservation plugin installed; they prove
 that bulk-publishing a Pending Review post keeps its original dates.
 
 The `wordpress` job also sets `WORDPRESS_TEST_REQUIRED=1`. With that
@@ -80,8 +80,8 @@ reuse the Docker layer cache. The container is removed when it exits.
 
 The module also installs a test mu-plugin that registers `[gallery]`. It
 checks that imported text and link addresses cannot invoke that shortcode,
-as well as draft creation, media reuse, duplicate lookup and attachment
-identity.
+as well as imports that end in Pending Review, media reuse, duplicate lookup
+and attachment identity.
 
 ## Pull requests
 

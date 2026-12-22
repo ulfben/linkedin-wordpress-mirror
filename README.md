@@ -20,12 +20,12 @@ It's currently running at the Department of Game Design at Uppsala University, w
 - Turns YouTube links into native, responsive WordPress embeds.
 - Downloads images into the WordPress Media Library, preserving their order and using the first as the featured image.
 - Creates editable Gutenberg posts with their original publication dates and a link back to LinkedIn.
-- Saves everything as drafts, so you get to look it over before publishing.
+- Saves everything as Pending Review posts, under **Posts → Pending**, so you get to look it over before publishing.
 - Queues the valid posts in a batch even when LinkedIn cannot return another one, and records each rejected post with a reason and how often it was seen.
 - Retries a failed import with growing gaps, stops after five attempts, and lets you retry a failed job by its LinkedIn URN.
 - Blocks a post whose image LinkedIn keeps reporting unavailable, with the image and status as the reason, until you retry it.
 - Reports what became of every post it has seen — imported, waiting, failed, blocked, rejected or skipped — and groups the rejection and skip reasons, so you can tell how complete the archive is.
-- Fetches one chosen post by its LinkedIn URN, including a post LinkedIn rejected or an imported draft that was later deleted or trashed.
+- Fetches one chosen post by its LinkedIn URN, including a post LinkedIn rejected or an imported post that was later deleted or trashed.
 - Compares the queue with WordPress read-only, listing imports that are missing, in the trash, reassigned to another source, or present in WordPress but absent from the queue.
 
 You can safely run the importer repeatedly. It keeps track of what it has imported, recovers from interrupted imports and avoids creating duplicate posts or attachments. It also recognises posts from previous imports that contain a link to the original LinkedIn post.
