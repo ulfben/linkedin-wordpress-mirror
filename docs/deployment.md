@@ -46,16 +46,16 @@ exact group and permissions depend on the site. For a dedicated test
 installation owned by `www-data`:
 
 ```sh
-sudo usermod -aG www-data linkedin-mirror
 sudo chgrp -R www-data /var/www/example/public_html/wp-content/uploads
 sudo chmod -R g+rwX /var/www/example/public_html/wp-content/uploads
 sudo find /var/www/example/public_html/wp-content/uploads \
   -type d -exec chmod g+s {} +
-sudo -u linkedin-mirror -H test -w \
-  /var/www/example/public_html/wp-content/uploads
 ```
 
-Adjust the path and group to match the site. Do not run WordPress as root.
+Adjust the path and group to match the site. The worker unit below adds that
+group with `SupplementaryGroups=`, and `mirror_run` does the same for manual
+commands, so the service user does not need to be a member of the group in
+`/etc/group`. Do not run WordPress as root.
 
 ### Install the application
 
@@ -116,10 +116,7 @@ Check that the service user can reach WordPress before starting the
 services. Replace the path to WP-CLI if `WP_CLI` points somewhere else:
 
 ```sh
-sudo -u linkedin-mirror -H env \
-  WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
-  /usr/local/bin/wp \
-  --path=/var/www/example/public_html core is-installed
+mirror_run /usr/local/bin/wp --path=/var/www/example/public_html core is-installed
 ```
 
 ### Run the checks before the first import
@@ -128,11 +125,29 @@ Run `doctor` as the service user before the first import and after every
 upgrade. It reads the environment, the state directory and WordPress; it
 does not create the queue, migrate a schema or write anything.
 
+The worker's unit gets the web server's group from
+`SupplementaryGroups=www-data`. A plain `sudo -u linkedin-mirror` does not
+carry that group, so a site whose `wp-config.php` is readable only by the web
+server's group would report a false `Permission denied`. Define this helper
+once in your shell and use it for every command that needs the worker's
+identity, environment and groups:
+
 ```sh
-sudo -u linkedin-mirror -H bash -c \
-  'set -a; . /etc/linkedin-mirror/environment; set +a;
-   /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor'
+mirror_run() {
+  sudo systemd-run --quiet --pipe --wait --collect \
+    --uid=linkedin-mirror --gid=linkedin-mirror \
+    --supplementary-groups=www-data \
+    --property=WorkingDirectory=/opt/linkedin-mirror \
+    --property=EnvironmentFile=/etc/linkedin-mirror/environment \
+    --setenv=WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
+    "$@"
+}
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor
 ```
+
+Replace `www-data` with the group in the worker unit's
+`SupplementaryGroups=`. Do not loosen `wp-config.php` or any other file
+permission to make `sudo -u` work.
 
 Every line starts with `ok` when that check passes. A line starting with
 `FAIL` says what to fix, and the command exits non-zero. Fix every failing
@@ -190,6 +205,7 @@ Wants=network-online.target
 Type=oneshot
 User=linkedin-mirror
 Group=linkedin-mirror
+SupplementaryGroups=www-data
 WorkingDirectory=/opt/linkedin-mirror
 EnvironmentFile=/etc/linkedin-mirror/environment
 UMask=0027
@@ -228,6 +244,10 @@ WantedBy=timers.target
 The receiver unit sets `UMask=0077`. The worker sets `UMask=0027` so the
 files it creates under `wp-content/uploads` are readable by the web server;
 the state directory's `700` mode keeps the queue private.
+
+The worker's `SupplementaryGroups=www-data` gives it the web server's group,
+which is what lets it read a `wp-config.php` that is group-readable but not
+world-readable. Replace `www-data` if your site's group has another name.
 
 Both units also run with a read-only filesystem. The receiver may write only
 the state directory; it needs nothing else besides its loopback socket. The

@@ -85,8 +85,13 @@ Retrying resets the attempt and image-unavailable counters and clears the error.
 To fetch one post again, including a post LinkedIn rejected earlier or an
 imported draft that was deleted or moved to the trash:
 
+Run these with the same user, groups and environment as the worker. In the
+example deployment that is the `mirror_run` helper from
+[Deployment](deployment.md#run-the-checks-before-the-first-import):
+
 ```sh
-linkedin-wordpress-mirror fetch urn:li:share:1234567890
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror \
+  fetch urn:li:share:1234567890
 ```
 
 `fetch` only records the request. The next run of the Make fetch scenario
@@ -99,8 +104,8 @@ imported post still exists, it refuses rather than guessing.
 To compare the queue with WordPress without changing either side:
 
 ```sh
-linkedin-wordpress-mirror reconcile
-linkedin-wordpress-mirror reconcile --json
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror reconcile
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror reconcile --json
 ```
 
 It lists imported posts that are missing from WordPress or in its trash,

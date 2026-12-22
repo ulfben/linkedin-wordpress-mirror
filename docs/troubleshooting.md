@@ -141,13 +141,20 @@ create or change the queue. The check names are stable:
   zero is skipped.
 
 Run it with the same environment and user as the service. In the example
-deployment that is:
+deployment, define the `mirror_run` helper from
+[Deployment](deployment.md#run-the-checks-before-the-first-import), then run:
 
 ```sh
-sudo -u linkedin-mirror -H bash -c \
-  'set -a; . /etc/linkedin-mirror/environment; set +a;
-   /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor'
+mirror_run /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor
 ```
+
+A `Permission denied` on `wp-config.php` while `ls -l` shows that the web
+server's group can read it usually means the command was started with
+`sudo -u`, which does not carry the worker unit's `SupplementaryGroups=`.
+Use `mirror_run` instead. Check the directories above the file with
+`namei -l /var/www/example/public_html/wp-config.php`; a missing execute bit
+on a directory causes the same message. Do not loosen the file permission to
+make a command started with the wrong groups pass.
 
 ## Link titles are missing
 
@@ -167,10 +174,7 @@ output. The adapter reads the result only after a marker line at the end of
 WP-CLI's output, so a notice printed before it does not break the import.
 
 ```sh
-sudo -u linkedin-mirror -H env \
-  WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache \
-  /usr/local/bin/wp \
-  --path=/var/www/example/public_html core is-installed
+mirror_run /usr/local/bin/wp --path=/var/www/example/public_html core is-installed
 ```
 
 Check `WP_CLI`, `WORDPRESS_PATH` and `WORDPRESS_AUTHOR_ID` in the environment
@@ -188,8 +192,8 @@ ls -ld /opt/linkedin-mirror /var/lib/linkedin-mirror /etc/linkedin-mirror
 ls -l /etc/linkedin-mirror/environment
 ls -l /var/lib/linkedin-mirror/queue.sqlite3
 sudo -u linkedin-mirror -H test -r /etc/linkedin-mirror/environment
-sudo -u linkedin-mirror -H test -w \
-  /var/www/example/public_html/wp-content/uploads
+mirror_run /usr/bin/test -w /var/www/example/public_html/wp-content/uploads
+mirror_run /usr/bin/test -r /var/www/example/public_html/wp-config.php
 ```
 
 The application directory should be root-owned, mode `755`. The state
