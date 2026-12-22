@@ -1,12 +1,11 @@
 import http.client
-import queue
 import socket
-import ssl
-import threading
 from html.parser import HTMLParser
 from ipaddress import ip_address, ip_network
 from time import monotonic
 from urllib.parse import quote, urlsplit
+
+from .http import Deadline, resolve_addresses, tls_context
 
 MAX_HTML_BYTES = 512_000
 
@@ -28,34 +27,6 @@ def public_address(address: str) -> bool:
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 
-def _resolve_addresses(host: str, port: int, deadline: float) -> list[tuple]:
-    """Resolve on a daemon thread, so a stuck resolver cannot outlast the budget.
-
-    concurrent.futures joins its workers at interpreter exit, so a resolver
-    stuck in a system call would still delay shutdown. A daemon thread and a
-    queue let the fetch abandon the lookup and return.
-    """
-    result: queue.Queue = queue.Queue(maxsize=1)
-
-    def lookup() -> None:
-        try:
-            result.put(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
-        except BaseException as exc:  # handed to the waiting thread
-            result.put(exc)
-
-    threading.Thread(target=lookup, name="page-lookup", daemon=True).start()
-    remaining = deadline - monotonic()
-    if remaining <= 0:
-        raise TimeoutError("Page fetch timed out")
-    try:
-        outcome = result.get(timeout=remaining)
-    except queue.Empty:
-        raise TimeoutError("Page fetch timed out") from None
-    if isinstance(outcome, BaseException):
-        raise outcome
-    return outcome
-
-
 def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
     """Fetch bounded HTML from a public HTTP(S) address, without following redirects."""
     parts = urlsplit(url)
@@ -66,7 +37,8 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
         raise ValueError("Unsupported page port")
     host = parts.hostname.encode("idna").decode("ascii")
     deadline = monotonic() + timeout
-    addresses = _resolve_addresses(host, port, deadline)
+    message = "Page fetch timed out"
+    addresses = resolve_addresses(host, port, deadline, message)
 
     for family, kind, protocol, _, address in addresses:
         host_address = address[0]
@@ -74,7 +46,7 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
             continue
         remaining = deadline - monotonic()
         if remaining <= 0:
-            raise TimeoutError("Page fetch timed out")
+            raise TimeoutError(message)
         # Connect to the checked address itself. TLS still verifies the original
         # hostname, so a DNS change cannot redirect this connection internally.
         sock = socket.socket(family, kind, protocol)
@@ -82,36 +54,43 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
             sock.settimeout(remaining)
             sock.connect(address)
             if parts.scheme == "https":
-                sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
-        except OSError:
+                sock = tls_context().wrap_socket(sock, server_hostname=host)
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(message)
+                sock.settimeout(remaining)
+        except OSError as exc:
             sock.close()
+            if monotonic() >= deadline or isinstance(exc, TimeoutError):
+                raise TimeoutError(message) from None
             continue
         break
     else:
         raise OSError("No reachable public page address")
 
-    remaining = deadline - monotonic()
-    if remaining <= 0:
-        sock.close()
-        raise TimeoutError("Page fetch timed out")
-    sock.settimeout(remaining)
+    guard = Deadline(sock, deadline, message)
     connection_type = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    connection = connection_type(host, port, timeout=remaining)
+    connection = connection_type(host, port, timeout=guard.remaining)
     connection.sock = sock
     path = quote(parts.path or "/", safe="/%:@!$&'()*+,;=-._~")
     if parts.query:
         path += "?" + quote(parts.query, safe="/%?:@!$&'()*+,;=-._~")
     try:
-        connection.request(
-            "GET",
-            path,
-            headers={"User-Agent": "LinkedInWordPressMirror/0.1", "Accept": "text/html,application/xhtml+xml"},
-        )
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Page fetch timed out")
-        sock.settimeout(remaining)
-        with connection.getresponse() as response:
+        try:
+            connection.request(
+                "GET",
+                path,
+                headers={"User-Agent": "LinkedInWordPressMirror/0.1", "Accept": "text/html,application/xhtml+xml"},
+            )
+            response = connection.getresponse()
+        except (OSError, http.client.HTTPException) as exc:
+            if guard.expired() or isinstance(exc, TimeoutError):
+                raise TimeoutError(message) from None
+            raise
+        if guard.expired():
+            response.close()
+            raise TimeoutError(message)
+        with response:
             if 300 <= response.status < 400:
                 return response.getheader("Location"), ""
             if response.status != 200 or response.headers.get_content_type() not in (
@@ -121,11 +100,13 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
                 return None, ""
             body = bytearray()
             while len(body) < MAX_HTML_BYTES:
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    break
-                sock.settimeout(remaining)
-                chunk = response.read1(min(65536, MAX_HTML_BYTES - len(body)))
+                guard.check()
+                try:
+                    chunk = response.read1(min(65536, MAX_HTML_BYTES - len(body)))
+                except (OSError, http.client.HTTPException) as exc:
+                    if guard.expired() or isinstance(exc, TimeoutError):
+                        raise TimeoutError(message) from None
+                    raise
                 if not chunk:
                     break
                 body.extend(chunk)
@@ -135,6 +116,7 @@ def fetch_html(url: str, timeout: float) -> tuple[str | None, str]:
             except LookupError:
                 return None, body.decode("utf-8", "replace")
     finally:
+        guard.cancel()
         connection.close()
 
 

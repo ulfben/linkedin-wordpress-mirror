@@ -39,11 +39,11 @@ class SlowAfterHeader(FakeResponse):
         return super().read(size)
 
 
-class FakeOpener:
+class FakeRequester:
     def __init__(self, *results):
         self.results = list(results)
 
-    def open(self, request, timeout=None):
+    def __call__(self, url, timeout=None, message=None):
         result = self.results.pop(0)
         if isinstance(result, Exception):
             raise result
@@ -65,8 +65,8 @@ class DownloadImageTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def download(self, *results, limit=25 * 1024 * 1024, timeout=60):
-        opener = FakeOpener(*results)
-        with patch("linkedin_mirror.http.build_opener", return_value=opener):
+        requester = FakeRequester(*results)
+        with patch("linkedin_mirror.media.request_without_redirects", requester):
             return download_image(URL, self.directory, limit=limit, timeout=timeout)
 
     def test_redirect_to_another_host_is_refused(self):
