@@ -349,6 +349,18 @@ class QueueTests(unittest.TestCase):
         )
         self.assertNotIn(deleted, json.dumps(report))
 
+    def test_report_counts_an_imported_post_once_when_it_later_changes(self):
+        self.queue.prepare(batch(raw_post()))
+        self.assertTrue(process_one(self.queue, FakeWordPress(), self.root, downloader=fake_download))
+        reshared = batch(raw_post(reshareContext={"parent": "urn:li:share:5"}))
+        rejected = {"results": {}, "errors": {URN: {"status": 503}}}
+        for response in (reshared, rejected):
+            with self.subTest(response=response):
+                self.queue.prepare(response)
+                report = self.queue.report()
+                self.assertEqual((report["total"], report["imported"]), (1, 1))
+                self.assertEqual((report["rejected"], report["skipped"], report["reasons"]), (0, 0, []))
+
     def test_an_accepted_post_clears_its_old_rejection(self):
         self.queue.prepare({"results": {}, "errors": {URN: {"status": 503}}})
         self.queue.prepare(batch(raw_post()))

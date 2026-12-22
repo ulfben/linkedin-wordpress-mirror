@@ -589,18 +589,28 @@ class Queue:
         A post is seen once it is either accepted into `jobs` or recorded in
         `seen_posts` (rejected by LinkedIn or skipped as ineligible). Posts
         LinkedIn reported as missing are not seen: nothing says they exist.
+        A post with a job is counted by its job alone, even if LinkedIn later
+        rejected it or it became ineligible, so the counts add up to the total.
         """
         with self.connect() as db:
             total = db.execute(
                 "SELECT COUNT(*) FROM (SELECT urn FROM jobs UNION SELECT urn FROM seen_posts)"
             ).fetchone()[0]
             jobs = dict(db.execute("SELECT state, COUNT(*) FROM jobs GROUP BY state").fetchall())
-            outcomes = dict(db.execute("SELECT outcome, COUNT(*) FROM seen_posts GROUP BY outcome").fetchall())
+            outcomes = dict(
+                db.execute(
+                    """
+                    SELECT outcome, COUNT(*) FROM seen_posts
+                    WHERE urn NOT IN (SELECT urn FROM jobs) GROUP BY outcome
+                    """
+                ).fetchall()
+            )
             reasons = [
                 dict(row)
                 for row in db.execute(
                     """
                     SELECT outcome, reason, COUNT(*) AS count FROM seen_posts
+                    WHERE urn NOT IN (SELECT urn FROM jobs)
                     GROUP BY outcome, reason ORDER BY outcome, count DESC, reason
                     """
                 ).fetchall()
