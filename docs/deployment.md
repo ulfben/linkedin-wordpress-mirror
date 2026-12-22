@@ -353,6 +353,11 @@ sudo systemctl start linkedin-mirror-worker.timer
 
 Check `/status` after the restart, then let the timer run the worker again.
 
+An upgrade doesn't change the scenarios you've already imported into Make. If
+Make marks their HTTP modules as legacy, they keep working. To replace them,
+import the current blueprints as new scenarios, set them up as in section 3,
+test each with **Run once**, and only then switch off the old ones.
+
 The queue applies ordered schema migrations when it is first opened after an
 upgrade. Back up `queue.sqlite3` before starting the new version; if a
 migration fails, the previous schema and its rows remain. A queue already at
@@ -413,15 +418,24 @@ receiver.
 3. Open **Get full posts** and **Get image download URLs** and choose the same
    connection.
 4. Open **Queue posts and find missing images** and **Supply image download
-   URLs**. In each:
-   - replace `https://example.invalid/linkedin-mirror` with your receiver's
-     public address, for example `https://example.org/linkedin-mirror`;
-   - replace `REPLACE_WITH_MIRROR_TOKEN` in the `Authorization` header with
-     your bridge token.
-5. Save the scenario, and leave it unscheduled for now.
+   URLs**. In each, replace `https://example.invalid/linkedin-mirror` with
+   your receiver's public address, for example
+   `https://example.org/linkedin-mirror`.
+5. In the first of those two modules, add a connection for the receiver under
+   **Connection**, with these values. Then choose the same connection in the
+   second module.
+   - **API key:** `Bearer`, a space, and your bridge token
+   - **API key placement:** in the header
+   - **API key parameter name:** `Authorization`
+   - **Restrict requests to service URLs:** yes
+   - **Allowed service origins:** your receiver's address without a path, for
+     example `https://example.org`
+6. Save the scenario, and leave it unscheduled for now.
 
-Leave everything else as it is. Once you've entered your token, the scenario
-contains a secret: don't export, share or screenshot it.
+Leave everything else as it is. The token is stored in the connection, not in
+the scenario, and Make sends it only to the address you allowed. Don't put it
+in the modules' headers or addresses: anyone who can open or export the
+scenario could read it there.
 
 Each run watches for up to 20 posts, fetches them from LinkedIn, sends them
 to the receiver, and then sends download addresses for any images. The
@@ -435,7 +449,7 @@ waiting for them, for example after a failed run. It doesn't need new posts.
 1. Create another scenario and import `make/recovery.blueprint.json`.
 2. Open **Get image download URLs** and choose the same LinkedIn connection.
 3. In **Find pending image downloads** and **Supply image download URLs**,
-   replace the address and the token as before.
+   replace the address and choose the receiver connection you made above.
 4. Save it, unscheduled.
 
 ### Import the fetch scenario
@@ -448,10 +462,11 @@ gets them from LinkedIn, queues them, and supplies their image URLs.
 2. Open **Get requested posts** and **Get image download URLs** and choose the
    same LinkedIn connection.
 3. In **Find requested posts**, **Queue requested posts and find missing
-   images** and **Supply image download URLs**, replace the address and the
-   token as before.
+   images** and **Supply image download URLs**, replace the address and
+   choose the receiver connection you made above.
 4. Save it, unscheduled. Run it by hand with **Run once** after each
-   `fetch`.
+   `fetch`. It doesn't need to be switched on for that, so it doesn't count
+   towards your Make plan's limit on active scenarios.
 
 ### Keep the execution history private
 

@@ -6,7 +6,6 @@ from pathlib import Path
 HERE = Path(__file__).parent
 API_VERSION = "202605"  # Select a currently supported version when configuring Make.
 BASE_URL = "https://example.invalid/linkedin-mirror"
-TOKEN = "REPLACE_WITH_MIRROR_TOKEN"
 
 
 def module(number, app, version, name, parameters=None, mapper=None, filter=None):
@@ -49,35 +48,29 @@ def stringify(number, expression, name="Serialize LinkedIn response"):
 
 
 def send(number, name, endpoint, body):
-    # Make's HTTP v3 action accepts a JSON string and returns parsed data as `data`.
-    # Select the actual server and token only in the imported scenario.
+    # The body is a JSON string built from earlier modules' JSON output. The
+    # parsed response is available as `data`. Redirects are refused, so the
+    # token only goes to the configured address.
+    # The token is kept in a Make connection, not in the scenario. Select that
+    # connection and the actual server only in the imported scenario.
     return module(
         number,
-        "http:ActionSendData",
-        3,
+        "http:MakeRequest",
+        4,
         name,
-        {"handleErrors": True, "useNewZLibDeCompress": True},
+        {"authenticationType": "apiKeyConnection", "tlsType": ""},
         {
             "url": BASE_URL + endpoint,
             "method": "post",
-            "bodyType": "raw",
-            "contentType": "application/json",
-            "data": body,
-            "headers": [{"name": "Authorization", "value": "Bearer " + TOKEN}],
-            "qs": [],
+            "contentType": "json",
+            "inputMethod": "jsonString",
+            "jsonStringBodyContent": body,
             "parseResponse": True,
+            "stopOnHttpError": True,
             "timeout": 60,
-            "gzip": True,
-            "rejectUnauthorized": True,
-            "followRedirect": False,
-            "followAllRedirects": False,
+            "allowRedirects": False,
             "shareCookies": False,
-            "serializeUrl": False,
-            "useQuerystring": False,
-            "useMtls": False,
-            "authUser": "",
-            "authPass": "",
-            "ca": "",
+            "requestCompressedContent": True,
         },
     )
 

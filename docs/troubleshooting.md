@@ -34,12 +34,13 @@ because you asked and the outcome matters.
 
 ## The bridge returns 401 Unauthorized
 
-The receiver rejected the `Authorization` header. Check that each Make HTTP
-module sends exactly `Bearer <token>`, with the same token as
-`MIRROR_TOKEN` in `/etc/linkedin-mirror/environment`.
+The receiver rejected the `Authorization` header. Check that every
+HTTP module in Make uses the receiver connection, and that the connection's
+key is exactly `Bearer <token>`, with the same token as `MIRROR_TOKEN` in
+`/etc/linkedin-mirror/environment`, sent in a header named `Authorization`.
 
-After changing the token, restart the receiver and update the HTTP modules in
-all three Make scenarios. The old token gets `401 Unauthorized` immediately.
+After changing the token, restart the receiver, create a connection with the
+new token in Make and choose it in the HTTP modules of all three scenarios. The old token gets `401 Unauthorized` immediately.
 If the reverse proxy does not forward the header, add
 `proxy_set_header Authorization $http_authorization;` to its location block.
 
