@@ -449,6 +449,10 @@ separate code change.
    `linkedin-wordpress-mirror retry <urn>` after fixing the cause.
    `python -m linkedin_mirror status` prints the same counts locally when the
    environment variables are set.
+   `python -m linkedin_mirror report` counts every post the mirror has seen,
+   grouped by what became of it, and lists why posts were rejected or
+   skipped; add `--json` for machine-readable output. Use it to see how much
+   of the back catalogue is still missing before you schedule the scenarios.
 5. Open the draft in WordPress. Check its title, publication date, text,
    links, image order and featured image against the original post.
 

@@ -24,6 +24,13 @@ deleted (status 404) is not recorded there.
 `python -m linkedin_mirror status` prints the same response locally when the
 environment variables are set.
 
+To see how complete the archive is rather than what is waiting right now, run
+`python -m linkedin_mirror report`. It counts every post the mirror has seen
+— imported, waiting, failed, blocked, rejected or skipped — and lists the
+rejection and skip reasons with their counts. Add `--json` for
+machine-readable output. A post LinkedIn reports as deleted (status 404) is
+not counted: nothing says it still exists.
+
 ## The bridge returns 401 Unauthorized
 
 The receiver rejected the `Authorization` header. Check that each Make HTTP
