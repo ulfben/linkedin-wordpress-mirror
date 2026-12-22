@@ -122,6 +122,23 @@ sudo -u linkedin-mirror -H env \
   --path=/var/www/example/public_html core is-installed
 ```
 
+### Run the checks before the first import
+
+Run `doctor` as the service user before the first import and after every
+upgrade. It reads the environment, the state directory and WordPress; it
+does not create the queue, migrate a schema or write anything.
+
+```sh
+sudo -u linkedin-mirror -H bash -c \
+  'set -a; . /etc/linkedin-mirror/environment; set +a;
+   /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor'
+```
+
+Every line starts with `ok` when that check passes. A line starting with
+`FAIL` says what to fix, and the command exits non-zero. Fix every failing
+check before the first import or a service restart. See
+[Troubleshooting](troubleshooting.md#doctor-reports-fail) for each check.
+
 ## 2. Run the receiver and worker as services
 
 Create three systemd units. Run these commands as root.
