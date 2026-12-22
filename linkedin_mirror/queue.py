@@ -390,7 +390,7 @@ class Queue:
                         "INSERT INTO images (post_urn,position,urn) VALUES (?,?,?)",
                         [(post.urn, i, image.urn) for i, image in enumerate(post.images, 1)],
                     )
-                    db.execute("DELETE FROM seen_posts WHERE urn=?", (post.urn,))
+                db.execute("DELETE FROM seen_posts WHERE urn=?", (post.urn,))
             self._record_seen(db, "rejected", (row for row in batch.rejected if row["id"] not in not_found), now)
             self._record_seen(db, "skipped", batch.skipped, now)
             self._refresh(db, now)

@@ -499,6 +499,14 @@ class QueueTests(unittest.TestCase):
         self.queue.prepare(batch(raw_post()))
         self.assertEqual(self.queue.status()["rejected"], [])
 
+    def test_a_duplicate_accepted_post_clears_its_later_rejection(self):
+        self.queue.prepare(batch(raw_post()))
+        self.queue.prepare({"results": {}, "errors": {URN: {"status": 503}}})
+        prepared = self.queue.prepare(batch(raw_post()))
+        self.assertEqual(prepared["accepted"], 0)
+        self.assertEqual(prepared["duplicates"], 1)
+        self.assertEqual(self.queue.status()["rejected"], [])
+
     def test_malformed_result_key_is_rejected_without_blocking_the_batch(self):
         bad = BAD
         wrong_id = raw_post()
