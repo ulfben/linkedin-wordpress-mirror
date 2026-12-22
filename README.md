@@ -77,7 +77,6 @@ The repository includes:
 
 - Make blueprints for routine imports, recovery of interrupted jobs, and fetching requested posts.
 - A Python service for receiving, queuing and processing imports.
-- A recommended WordPress plugin to preserve historical publication dates when bulk-publishing drafts.
 
 See the [deployment instructions](docs/deployment.md) for the full setup,
 [configuration](docs/configuration.md) for every environment variable,

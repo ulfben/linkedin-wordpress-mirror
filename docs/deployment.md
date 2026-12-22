@@ -360,17 +360,6 @@ the current version opens without any schema change. See
 [Configuration](configuration.md#upgrading-the-queue) for the upgrade and
 rollback procedure.
 
-### Preserve dates when publishing drafts
-
-WordPress bulk publishing resets the publication dates of drafts. The recommended [LinkedIn Mirror Dates plugin](../wordpress-plugin/linkedin-mirror-dates.php) preserves the saved historical date when a completed imported draft is first published, including through bulk edit. Install the PHP file in the site's plugins directory and activate it:
-
-```sh
-cp wordpress-plugin/linkedin-mirror-dates.php /var/www/example/public_html/wp-content/plugins/
-wp --path=/var/www/example/public_html plugin activate linkedin-mirror-dates
-```
-
-The plugin preserves dates on imports pending review too. If you want to use a different historical date, save that date on the draft before publishing. Other posts and subsequent edits to published imports retain normal WordPress behavior.
-
 ## 3. Set up Make
 
 Make fetches the posts from LinkedIn through its built-in LinkedIn
@@ -572,19 +561,13 @@ only reads; run `fetch` for a post you want back.
    sudo systemctl daemon-reload
    ```
 
-2. Deactivate the dates plugin if it is installed:
-
-   ```sh
-   wp --path=/var/www/example/public_html plugin deactivate linkedin-mirror-dates
-   ```
-
-3. Decide what to keep. The imported drafts and media are ordinary WordPress
+2. Decide what to keep. The imported drafts and media are ordinary WordPress
    content and are not removed by the importer. The state directory holds the
    queue history; deleting it makes the importer forget which posts and
    attachments it has already created. The environment file holds the bridge
    token.
 
-4. Remove the files and the service user when you no longer need them:
+3. Remove the files and the service user when you no longer need them:
 
    ```sh
    sudo rm -r /opt/linkedin-mirror /var/lib/linkedin-mirror \
@@ -592,4 +575,4 @@ only reads; run `fetch` for a post you want back.
    sudo userdel linkedin-mirror
    ```
 
-5. Delete the three Make scenarios and their LinkedIn connection.
+4. Delete the three Make scenarios and their LinkedIn connection.

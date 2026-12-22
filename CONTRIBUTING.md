@@ -29,7 +29,6 @@ mypy linkedin_mirror
 bandit -q -c pyproject.toml -r linkedin_mirror
 python make/build_blueprints.py && git diff --exit-code -- make
 php -l linkedin_mirror/wordpress.php
-php -l wordpress-plugin/linkedin-mirror-dates.php && php tests/test_wordpress_dates.php
 ```
 
 The unit tests also run the adapter tests when `php` is on `PATH`; without
@@ -37,8 +36,6 @@ it they are skipped. With Docker:
 
 ```sh
 docker run --rm -v "$PWD:/work" -w /work php:8.3-cli php -l linkedin_mirror/wordpress.php
-docker run --rm -v "$PWD:/work" -w /work php:8.3-cli php -l wordpress-plugin/linkedin-mirror-dates.php
-docker run --rm -v "$PWD:/work" -w /work php:8.3-cli php tests/test_wordpress_dates.php
 ```
 
 To run the adapter unit tests with PHP from Docker, put a small wrapper
