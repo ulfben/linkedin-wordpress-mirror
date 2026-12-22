@@ -5,6 +5,7 @@ import sys
 import time
 import unittest
 from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -282,9 +283,114 @@ class QueueTests(unittest.TestCase):
             [{"urn": URN, "reason": "LinkedIn reported status 503", "seen": 2}],
         )
 
+    def test_status_explains_pending_jobs_and_waiting_images(self):
+        self.queue.prepare(batch(raw_post(images=(IMAGE,))))
+        self.assertEqual(
+            self.queue.status()["pending"],
+            [
+                {
+                    "urn": URN,
+                    "state": "pending",
+                    "attempts": 0,
+                    "error": None,
+                    "retry_at": None,
+                    "waiting_images": [IMAGE],
+                }
+            ],
+        )
+
+        self.queue.supply_images(image_batch())
+        pending = self.queue.status()["pending"]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["state"], "ready")
+        self.assertEqual(pending[0]["waiting_images"], [])
+
+    def test_status_pending_entry_reports_the_next_retry_time(self):
+        self.queue.prepare(batch(raw_post()))
+        wp = FakeWordPress()
+        wp.fail_always = True
+        before = int(time.time())
+        with redirect_stdout(StringIO()):
+            process_one(self.queue, wp, self.root)
+        after = int(time.time())
+
+        pending = self.queue.status()["pending"]
+        self.assertEqual(len(pending), 1)
+        entry = pending[0]
+        # A text-only job needs no image, so the queue keeps it ready while it
+        # waits for the retry time; retry_at still explains the wait.
+        self.assertEqual((entry["state"], entry["attempts"]), ("ready", 1))
+        self.assertEqual(entry["waiting_images"], [])
+        self.assertIn("simulated WordPress failure", entry["error"])
+        retry_at = datetime.fromisoformat(entry["retry_at"])
+        self.assertEqual(retry_at.tzinfo, UTC)
+        self.assertGreaterEqual(retry_at.timestamp(), before + 60)
+        self.assertLessEqual(retry_at.timestamp(), after + 60)
+
     def test_deleted_posts_are_not_recorded(self):
         self.queue.prepare({"results": {}, "errors": {URN: {"status": 404, "message": "Not found"}}})
         self.assertEqual(self.queue.status()["rejected"], [])
+
+    def test_report_counts_every_seen_post_and_groups_the_reasons(self):
+        ready = "urn:li:share:1000000000000000003"
+        blocked = "urn:li:share:1000000000000000004"
+        reshare = "urn:li:share:1000000000000000005"
+        deleted = "urn:li:share:1000000000000000006"
+        blocked_image = "urn:li:image:ExampleBlocked"
+        self.queue.prepare(
+            batch(
+                raw_post(),
+                raw_post(ready),
+                raw_post(blocked, images=(blocked_image,)),
+                raw_post(reshare, reshareContext={"parent": "urn:li:share:5"}),
+            )
+        )
+        self.assertTrue(process_one(self.queue, FakeWordPress(), self.root, downloader=fake_download))
+        unavailable = {"results": {blocked_image: {"id": blocked_image, "status": "NOT_FOUND"}}}
+        for _ in range(3):
+            self.queue.supply_images(unavailable)
+        for _ in range(2):
+            self.queue.prepare({"results": {}, "errors": {BAD: {"status": 503}}})
+        self.queue.prepare({"results": {}, "errors": {deleted: {"status": 404}}})
+
+        report = self.queue.report()
+        self.assertEqual(
+            report,
+            {
+                "total": 5,
+                "imported": 1,
+                "failed": 0,
+                "blocked": 1,
+                "pending": 1,
+                "processing": 0,
+                "rejected": 1,
+                "skipped": 1,
+                "reasons": [
+                    {"outcome": "rejected", "reason": "LinkedIn reported status 503", "count": 1},
+                    {"outcome": "skipped", "reason": "post became a reshare", "count": 1},
+                ],
+            },
+        )
+        self.assertEqual(
+            sum(
+                report[name]
+                for name in ("imported", "failed", "blocked", "pending", "processing", "rejected", "skipped")
+            ),
+            report["total"],
+        )
+        self.assertNotIn(deleted, json.dumps(report))
+
+    def test_report_counts_an_imported_post_once_when_it_later_changes(self):
+        self.queue.prepare(batch(raw_post()))
+        self.assertTrue(process_one(self.queue, FakeWordPress(), self.root, downloader=fake_download))
+        reshared = batch(raw_post(reshareContext={"parent": "urn:li:share:5"}))
+        rejected = {"results": {}, "errors": {URN: {"status": 503}}}
+        for response in (reshared, rejected):
+            with self.subTest(response=response):
+                self.queue.prepare(response)
+                report = self.queue.report()
+                self.assertEqual((report["total"], report["imported"]), (1, 1))
+                self.assertEqual((report["rejected"], report["skipped"], report["reasons"]), (0, 0, []))
 
     def test_an_accepted_post_clears_its_old_rejection(self):
         self.queue.prepare({"results": {}, "errors": {URN: {"status": 503}}})
@@ -417,6 +523,39 @@ class QueueTests(unittest.TestCase):
         self.assertIn("Retried 1 job(s)", out.getvalue())
         self.assertEqual(queue.status()["counts"], {"ready": 1})
 
+    def test_report_command_prints_a_summary_or_json(self):
+        state = self.root / "state"
+        state.mkdir()
+        queue = Queue(state / "queue.sqlite3", ORG)
+        reshare = "urn:li:share:1000000000000000005"
+        queue.prepare(batch(raw_post()))
+        queue.prepare(batch(raw_post(reshare, reshareContext={"parent": "urn:li:share:5"})))
+        queue.prepare({"results": {}, "errors": {BAD: {"status": 503}}})
+        environment = {"MIRROR_STATE_DIR": str(state), "LINKEDIN_ORGANIZATION_URN": ORG}
+        with (
+            patch.dict(os.environ, environment, clear=False),
+            patch.object(sys, "argv", ["linkedin-wordpress-mirror", "report"]),
+            redirect_stdout(StringIO()) as out,
+        ):
+            main()
+        text = out.getvalue()
+        self.assertIn("Seen posts: 3", text)
+        self.assertRegex(text, r"pending\s+1")
+        self.assertRegex(text, r"rejected\s+1")
+        self.assertRegex(text, r"skipped\s+1")
+        self.assertIn("Rejected reasons:", text)
+        self.assertIn("LinkedIn reported status 503", text)
+        self.assertIn("Skipped reasons:", text)
+        self.assertIn("post became a reshare", text)
+
+        with (
+            patch.dict(os.environ, environment, clear=False),
+            patch.object(sys, "argv", ["linkedin-wordpress-mirror", "report", "--json"]),
+            redirect_stdout(StringIO()) as out,
+        ):
+            main()
+        self.assertEqual(json.loads(out.getvalue()), queue.report())
+
     def test_reshare_or_missing_payload_fails_once_without_retrying(self):
         self.queue.prepare(batch(raw_post()))
         with self.queue.connect() as db:
@@ -532,6 +671,7 @@ class QueueTests(unittest.TestCase):
         self.queue.supply_images(unavailable)
         status = self.queue.status()
         self.assertEqual(status["counts"], {"blocked": 1})
+        self.assertEqual(status["pending"], [])
         self.assertEqual(
             status["blocked"],
             [
@@ -694,12 +834,30 @@ class QueueTests(unittest.TestCase):
         app = build_app(self.queue, token)
         self.assertEqual(
             bridge_call(app, token, "GET", "/status"),
-            ("200 OK", {"counts": {}, "failed": [], "blocked": [], "rejected": []}),
+            ("200 OK", {"counts": {}, "pending": [], "failed": [], "blocked": [], "rejected": []}),
         )
         self.queue.prepare(batch(raw_post()))
         self.assertEqual(
             bridge_call(app, token, "GET", "/status"),
-            ("200 OK", {"counts": {"ready": 1}, "failed": [], "blocked": [], "rejected": []}),
+            (
+                "200 OK",
+                {
+                    "counts": {"ready": 1},
+                    "pending": [
+                        {
+                            "urn": URN,
+                            "state": "ready",
+                            "attempts": 0,
+                            "error": None,
+                            "retry_at": None,
+                            "waiting_images": [],
+                        }
+                    ],
+                    "failed": [],
+                    "blocked": [],
+                    "rejected": [],
+                },
+            ),
         )
         self.assertEqual(bridge_call(app, token, "GET", "/missing")[0], "404 Not Found")
         self.assertEqual(

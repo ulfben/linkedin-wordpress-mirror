@@ -122,6 +122,23 @@ sudo -u linkedin-mirror -H env \
   --path=/var/www/example/public_html core is-installed
 ```
 
+### Run the checks before the first import
+
+Run `doctor` as the service user before the first import and after every
+upgrade. It reads the environment, the state directory and WordPress; it
+does not create the queue, migrate a schema or write anything.
+
+```sh
+sudo -u linkedin-mirror -H bash -c \
+  'set -a; . /etc/linkedin-mirror/environment; set +a;
+   /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror doctor'
+```
+
+Every line starts with `ok` when that check passes. A line starting with
+`FAIL` says what to fix, and the command exits non-zero. Fix every failing
+check before the first import or a service restart. See
+[Troubleshooting](troubleshooting.md#doctor-reports-fail) for each check.
+
 ## 2. Run the receiver and worker as services
 
 Create three systemd units. Run these commands as root.
@@ -432,6 +449,10 @@ separate code change.
    `linkedin-wordpress-mirror retry <urn>` after fixing the cause.
    `python -m linkedin_mirror status` prints the same counts locally when the
    environment variables are set.
+   `python -m linkedin_mirror report` counts every post the mirror has seen,
+   grouped by what became of it, and lists why posts were rejected or
+   skipped; add `--json` for machine-readable output. Use it to see how much
+   of the back catalogue is still missing before you schedule the scenarios.
 5. Open the draft in WordPress. Check its title, publication date, text,
    links, image order and featured image against the original post.
 
