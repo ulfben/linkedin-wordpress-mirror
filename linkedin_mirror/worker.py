@@ -6,11 +6,15 @@ from pathlib import Path
 
 from .media import download_image
 from .model import ImageRef, parse_post, skip_reason
-from .render import Attachment, render_post
+from .render import render_post
 
 
 class PermanentImportError(Exception):
     """A stored job that can never succeed on retry."""
+
+
+class MissingAttachmentError(Exception):
+    """An attachment recorded in the queue no longer exists in WordPress."""
 
 
 class StageError(Exception):
@@ -70,29 +74,32 @@ def attach_images(queue, wordpress, post, images: list[dict], directory: Path, d
     with tempfile.TemporaryDirectory(dir=directory) as work:
         for image, row in zip(post.images, images, strict=True):
             position = row["position"]
-            if row["attachment_id"]:
-                attachment = Attachment(image.urn, row["attachment_id"], row["attachment_url"])
-            else:
-                attachment = wordpress.find_image(post, image, position)
-                if attachment is None:
-                    path, extension = run_stage(
-                        f"download image {position}",
-                        downloader,
-                        row["url"],
-                        Path(work),
-                        image_position=position,
-                    )
-                    attachment = run_stage(
-                        f"import image {position}",
-                        wordpress.import_image,
-                        post,
-                        image,
-                        position,
-                        path,
-                        extension,
-                        image_position=position,
-                    )
-                    queue.record_attachment(post.urn, position, attachment.id, attachment.url)
+            attachment = wordpress.find_image(post, image, position)
+            if attachment is None and row["attachment_id"]:
+                raise StageError(
+                    f"confirm image {position}",
+                    MissingAttachmentError(f"recorded attachment {row['attachment_id']} is missing from WordPress"),
+                    image_position=position,
+                )
+            if attachment is None:
+                path, extension = run_stage(
+                    f"download image {position}",
+                    downloader,
+                    row["url"],
+                    Path(work),
+                    image_position=position,
+                )
+                attachment = run_stage(
+                    f"import image {position}",
+                    wordpress.import_image,
+                    post,
+                    image,
+                    position,
+                    path,
+                    extension,
+                    image_position=position,
+                )
+                queue.record_attachment(post.urn, position, attachment.id, attachment.url)
             attachments.append(attachment)
     return post, attachments
 

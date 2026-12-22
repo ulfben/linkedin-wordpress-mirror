@@ -309,3 +309,26 @@ class WordPressIntegrationTests(unittest.TestCase):
             "--format=count",
         ).stdout.strip()
         self.assertEqual(count, "1")
+
+    def test_deleted_attachment_is_reimported_with_one_source_record(self):
+        post = self.make_post("An image whose attachment later disappeared.")
+        image = ImageRef(f"urn:li:image:Deleted{self.suffix}", "Tiny fixture")
+        attachment = self.adapter.import_image(post, image, 1, self.fixture_copy(), "png")
+        self.assertEqual(self.adapter.find_image(post, image, 1).id, attachment.id)
+
+        self.wp("post", "delete", str(attachment.id), "--force")
+        self.assertIsNone(self.adapter.find_image(post, image, 1))
+
+        replacement = self.adapter.import_image(post, image, 1, self.fixture_copy(), "png")
+        self.created_posts.append(replacement.id)
+        self.assertNotEqual(replacement.id, attachment.id)
+        self.assertEqual(self.adapter.find_image(post, image, 1).id, replacement.id)
+        count = self.wp(
+            "post",
+            "list",
+            "--post_type=attachment",
+            "--meta_key=_linkedin_mirror_image_source",
+            f"--meta_value={image.urn}",
+            "--format=count",
+        ).stdout.strip()
+        self.assertEqual(count, "1")

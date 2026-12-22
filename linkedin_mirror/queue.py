@@ -546,8 +546,12 @@ class Queue:
         now = int(time.time())
         with self.connect() as db:
             if image_position is not None:
+                # The image must be fetched and imported again, so a recorded
+                # attachment for it is no longer trusted either.
                 db.execute(
-                    "UPDATE images SET url=NULL, expires=NULL WHERE post_urn=? AND position=?", (urn, image_position)
+                    "UPDATE images SET attachment_id=NULL, attachment_url=NULL, url=NULL, expires=NULL "
+                    "WHERE post_urn=? AND position=?",
+                    (urn, image_position),
                 )
             row = db.execute("SELECT attempts FROM jobs WHERE urn=?", (urn,)).fetchone()
             if row is None:
