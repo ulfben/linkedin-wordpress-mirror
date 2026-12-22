@@ -58,8 +58,12 @@ The same integration tests also run every week on a schedule against the
 latest WordPress release and against the coming version: the newest release
 candidate or beta when one exists, otherwise the nightly build. A failure
 against the coming version is reported by the scheduled run without blocking
-pull requests. The date tests call WordPress's own `bulk_edit_posts()` as an
-administrator, without any date-preservation plugin installed; they prove
+pull requests. GitHub turns scheduled runs off after 60 days without activity
+in the repository; turn them back on, or start a run by hand, from the Actions
+tab.
+
+The date tests call WordPress's own `bulk_edit_posts()` as an administrator,
+without any date-preservation plugin installed; they prove
 that bulk-publishing a Pending Review post keeps its original dates.
 
 The `wordpress` job also sets `WORDPRESS_TEST_REQUIRED=1`. With that
