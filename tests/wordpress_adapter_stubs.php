@@ -3,6 +3,7 @@
 define('WP_CLI', true);
 const TEST_SOURCE = 'urn:li:share:1000000000000000000';
 const TEST_LEGACY_SLUG = 'linkedin-share-1000000000000000000';
+const TEST_PENDING_SLUG = 'linkedin-mirror-pending-befa69de5cc92c7b60b1';
 
 class WP_CLI {
     public static function error($message) { throw new RuntimeException($message); }
@@ -42,25 +43,33 @@ class TestWpdb {
 
 $wpdb = new TestWpdb();
 $test_filter = null;
-$test_complete = getenv('LM_TEST_CASE') === 'existing' ? '1' : '';
+$case = getenv('LM_TEST_CASE');
+$test_complete = $case === 'existing' ? '1' : '';
+$test_source = in_array($case, ['slug', 'content', 'content_duplicate', 'published_legacy'], true) ? '' : TEST_SOURCE;
+$test_post_name = 'test-a-readable-title';
+if (in_array($case, ['legacy', 'slug', 'published_legacy'], true)) {
+    $test_post_name = TEST_LEGACY_SLUG;
+} elseif ($case === 'interrupted') {
+    $test_post_name = TEST_PENDING_SLUG;
+}
 
 function get_post($id) {
+    global $test_post_name;
     if (getenv('LM_TEST_CASE') === 'deleted' && $id === 43) {
         return null;
     }
     return (object) [
         'ID' => $id,
-        'post_name' => in_array(getenv('LM_TEST_CASE'), ['legacy', 'slug', 'published_legacy'], true)
-            ? TEST_LEGACY_SLUG : 'test-a-readable-title',
+        'post_name' => $id === 42 ? $test_post_name : 'some-other-post',
+        'post_content' => '',
     ];
 }
 function get_post_field($field, $id) { return get_post($id)->$field; }
 function get_post_status($id) { return getenv('LM_TEST_CASE') === 'published_legacy' ? 'publish' : 'draft'; }
 function get_post_meta($id, $key, $single) {
-    global $test_complete;
+    global $test_complete, $test_source;
     if ($key === '_linkedin_mirror_source') {
-        return in_array(getenv('LM_TEST_CASE'), ['slug', 'content', 'content_duplicate', 'published_legacy'], true)
-            ? '' : TEST_SOURCE;
+        return $id === 42 ? $test_source : TEST_SOURCE;
     }
     return $test_complete;
 }
@@ -109,18 +118,42 @@ function parse_blocks($content) {
 function wp_strip_all_tags($html) { return strip_tags($html); }
 
 function wp_insert_post($postarr, $error) {
-    global $test_filter;
-    if (!empty($postarr['post_name']) || $postarr['post_title'] !== 'A readable title') {
-        throw new RuntimeException('Draft must leave the slug empty and preserve its title.');
+    global $test_filter, $test_post_name;
+    $case = getenv('LM_TEST_CASE');
+    if ($postarr['post_title'] !== 'A readable title' || $postarr['post_status'] !== 'draft') {
+        throw new RuntimeException('Draft must preserve its title and stay a draft.');
     }
     if (($postarr['meta_input']['_linkedin_mirror_source'] ?? null) !== TEST_SOURCE) {
         throw new RuntimeException('Missing source metadata for duplicate prevention.');
     }
+    if ($case === 'new') {
+        if (($postarr['post_name'] ?? null) !== TEST_PENDING_SLUG) {
+            throw new RuntimeException('A new draft must be inserted with the reserved placeholder slug.');
+        }
+        $test_post_name = TEST_PENDING_SLUG;
+    } else {
+        if (($postarr['ID'] ?? null) !== 42 || array_key_exists('post_name', $postarr)) {
+            throw new RuntimeException('An unfinished draft must be updated in place without changing its slug yet.');
+        }
+    }
     $data = $postarr;
-    $data['post_name'] = '';
+    $data['post_name'] = $test_post_name;
     $data = $test_filter($data, $postarr);
     if ($data['post_date_gmt'] !== '2023-08-03 12:30:00' || $data['post_modified_gmt'] !== '2026-01-15 12:00:00') {
         throw new RuntimeException('Publication date must remain historical and modification date must be current.');
     }
+    return 42;
+}
+
+function wp_update_post($postarr, $wp_error) {
+    global $test_complete, $test_post_name;
+    if (($postarr['ID'] ?? null) !== 42 || ($postarr['post_name'] ?? null) !== '') {
+        throw new RuntimeException('Completing a draft must leave the slug empty for WordPress to generate.');
+    }
+    if (($postarr['meta_input']['_linkedin_mirror_complete'] ?? null) !== '1') {
+        throw new RuntimeException('Completing a draft must write the completion marker.');
+    }
+    $test_post_name = '';
+    $test_complete = '1';
     return 42;
 }

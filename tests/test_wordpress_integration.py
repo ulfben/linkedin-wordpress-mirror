@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import subprocess
@@ -14,6 +15,10 @@ from linkedin_mirror.wordpress import WordPress, WordPressError
 WORDPRESS_PATH = os.environ.get("WORDPRESS_TEST_PATH")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 GALLERY_MARKER = "LINKEDIN-MIRROR-GALLERY-RAN"
+
+
+def pending_slug(urn: str) -> str:
+    return "linkedin-mirror-pending-" + hashlib.sha256(urn.encode()).hexdigest()[:20]
 
 
 def wordpress_is_ready() -> bool:
@@ -83,7 +88,7 @@ class WordPressIntegrationTests(unittest.TestCase):
     def make_post(self, commentary, images=(), urn=None):
         return Post(urn or self.urn, commentary, datetime(2022, 11, 27, 11, 20, 30, tzinfo=UTC), tuple(images))
 
-    def create_post(self, content, *, status="draft", title="Integration post"):
+    def create_post(self, content, *, status="draft", title="Integration post", slug=None):
         result = self.wp(
             "post",
             "create",
@@ -91,6 +96,7 @@ class WordPressIntegrationTests(unittest.TestCase):
             f"--post_status={status}",
             f"--post_title={title}",
             f"--post_content={content}",
+            *([f"--post_name={slug}"] if slug else []),
             "--porcelain",
         )
         post_id = int(result.stdout.strip())
@@ -141,6 +147,7 @@ class WordPressIntegrationTests(unittest.TestCase):
             self.wp("post", "meta", "get", str(draft_id), "_linkedin_mirror_source").stdout.strip(), self.urn
         )
         self.assertEqual(self.wp("post", "meta", "get", str(draft_id), "_linkedin_mirror_complete").stdout.strip(), "1")
+        self.assertEqual(self.field(draft_id, "post_name"), "")
         self.assertEqual(self.adapter.find_post(post), draft_id)
         self.assertEqual(self.adapter.import_image(post, image, 1, self.fixture_copy(), "png").id, attachment.id)
         count = self.wp(
@@ -159,11 +166,23 @@ class WordPressIntegrationTests(unittest.TestCase):
         self.assertNotIn(GALLERY_MARKER, rendered.stdout)
         self.assertIn("&#91;gallery&#93;", rendered.stdout)
 
-    def test_half_written_draft_is_completed_in_place(self):
+    def test_published_import_gets_its_permalink_from_the_title(self):
+        title = f"Readable title {self.suffix}"
+        post = self.make_post(title)
+        _, content, featured = render_post(post, [])
+        draft_id = self.adapter.create_draft(post, title, content, featured)
+        self.created_posts.append(draft_id)
+        self.wp("post", "update", str(draft_id), "--post_status=publish")
+        self.assertEqual(self.field(draft_id, "post_name"), f"readable-title-{self.suffix}")
+        self.assertEqual(self.adapter.find_post(post), draft_id)
+
+    def test_interrupted_insert_is_completed_on_the_next_run(self):
         image = ImageRef(f"urn:li:image:Repair{self.suffix}", "Tiny fixture")
-        post = self.make_post("A half-written import.", (image,))
-        title, content, _ = render_post(self.make_post("A half-written import."), [])
-        draft_id = self.create_post(content, title="Half-written import")
+        post = self.make_post("An interrupted import.", (image,))
+        title, content, _ = render_post(self.make_post("An interrupted import."), [])
+        placeholder = pending_slug(post.urn)
+        draft_id = self.create_post(content, title="Interrupted import", slug=placeholder)
+        self.wp("post", "meta", "add", str(draft_id), "_linkedin_mirror_source", post.urn)
 
         self.assertEqual(
             self.adapter.call("find_post", urn=post.urn, slug=post.slug),
@@ -178,6 +197,7 @@ class WordPressIntegrationTests(unittest.TestCase):
 
         self.assertEqual(repaired_id, draft_id)
         self.assertEqual(self.field(repaired_id, "post_title"), title)
+        self.assertEqual(self.field(repaired_id, "post_name"), "")
         self.assertEqual(self.term_ids(repaired_id, "category"), {self.category})
         self.assertEqual(self.term_ids(repaired_id, "post_tag"), {self.tag})
         self.assertEqual(int(self.wp("post", "meta", "get", str(repaired_id), "_thumbnail_id").stdout), attachment.id)
@@ -188,13 +208,47 @@ class WordPressIntegrationTests(unittest.TestCase):
             self.wp("post", "meta", "get", str(repaired_id), "_linkedin_mirror_complete").stdout.strip(), "1"
         )
 
-        legacy = self.make_post("Published legacy import.", urn=f"{self.urn}1")
-        _, legacy_content, _ = render_post(legacy, [])
-        legacy_id = self.create_post(legacy_content, status="publish", title="Published legacy import")
-        self.assertEqual(
-            self.adapter.call("find_post", urn=legacy.urn, slug=legacy.slug),
-            {"id": legacy_id, "complete": True},
+    def test_attribution_only_draft_is_legacy_and_untouched(self):
+        post = self.make_post("A draft someone started by hand.")
+        _, content, _ = render_post(post, [])
+        draft_id = self.create_post(content, title="Somebody else's draft")
+        edited_title = "Edited by hand"
+        edited_content = content.replace("A draft someone started by hand.", "Edited by hand.")
+        self.wp(
+            "post",
+            "update",
+            str(draft_id),
+            f"--post_title={edited_title}",
+            f"--post_content={edited_content}",
         )
+
+        self.assertEqual(
+            self.adapter.call("find_post", urn=post.urn, slug=post.slug),
+            {"id": draft_id, "complete": True},
+        )
+        self.assertEqual(self.adapter.find_post(post), draft_id)
+        self.assertEqual(
+            self.adapter.create_draft(post, "A different title", "A different body", None),
+            draft_id,
+        )
+        self.assertEqual(self.field(draft_id, "post_title"), edited_title)
+        self.assertEqual(self.field(draft_id, "post_content"), edited_content)
+
+    def test_published_legacy_import_is_found_and_untouched(self):
+        post = self.make_post("Published legacy import.", urn=f"{self.urn}1")
+        _, content, _ = render_post(post, [])
+        post_id = self.create_post(content, status="publish", title="Published legacy import")
+
+        self.assertEqual(
+            self.adapter.call("find_post", urn=post.urn, slug=post.slug),
+            {"id": post_id, "complete": True},
+        )
+        self.assertEqual(self.adapter.find_post(post), post_id)
+        self.assertEqual(
+            self.adapter.create_draft(post, "A different title", "A different body", None),
+            post_id,
+        )
+        self.assertEqual(self.field(post_id, "post_title"), "Published legacy import")
 
     def test_doctor_reports_the_configured_site(self):
         self.assertEqual(
