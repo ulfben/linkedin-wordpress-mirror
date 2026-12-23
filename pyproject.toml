@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "linkedin-wordpress-mirror"
-version = "0.1.0"
+version = "1.0.0"
 description = "Self-hosted importer for an organization's LinkedIn posts and media"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Ulf Benjaminsson", email = "ulfben@users.noreply.github.com" }]
 keywords = ["linkedin", "wordpress", "import", "mirror", "self-hosted"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: End Users/Desktop",
     "Operating System :: POSIX :: Linux",
