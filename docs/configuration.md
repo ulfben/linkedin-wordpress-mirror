@@ -109,20 +109,6 @@ skipped reshares; add `--json` for machine-readable output.
 `report` only knows skipped posts seen since `skipped` was first recorded
 (schema version 4). Posts skipped before that are missing from its total.
 
-### Reshares
-
-A reshare is imported when the organisation's own text has at least 200
-characters, counting what a reader sees after resolving LinkedIn markup and
-leaving out trailing paragraphs that only tag people (whatever
-`OMIT_TRAILING_PERSON_TAGS` says). Shorter reshares are recorded as skipped
-and do not create a WordPress post. An imported reshare is saved like any
-other import, but its title starts with `Reshare: ` and its first block is a
-note to remove that prefix before publishing. LinkedIn sends the
-organisation's own text but not the shared post's text or images, so those
-are not imported. `report` lists skipped reshares newest first, with the
-command to import one; use `sudo linkedin-wordpress-mirror fetch <urn>` to
-request a skipped reshare regardless of its length.
-
 To put a failed or blocked job back in the queue:
 
 ```sh
@@ -166,6 +152,20 @@ Back up `queue.sqlite3` if you want to keep the record of imported posts.
 Deleting the state directory makes the importer forget which posts and
 attachments it has already created; it can then find existing posts again by
 their source metadata or slug, but the queue history is lost.
+
+## Reshares
+
+A reshare is imported when the organisation's own text has at least 200
+characters, counting what a reader sees after resolving LinkedIn markup and
+leaving out trailing paragraphs that only tag people (whatever
+`OMIT_TRAILING_PERSON_TAGS` says). Shorter reshares are recorded as skipped
+and do not create a WordPress post. An imported reshare is saved like any
+other import, but its title starts with `Reshare: ` and its first block is a
+note to remove that prefix before publishing. LinkedIn sends the
+organisation's own text but not the shared post's text or images, so those
+are not imported. `report` lists skipped reshares newest first, with the
+command to import one; use `sudo linkedin-wordpress-mirror fetch <urn>` to
+request a skipped reshare regardless of its length.
 
 ## Upgrading the queue
 

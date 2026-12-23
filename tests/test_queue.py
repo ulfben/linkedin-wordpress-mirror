@@ -909,11 +909,11 @@ class QueueTests(unittest.TestCase):
         with queue.connect() as db:
             db.execute(
                 "INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen) VALUES (?,?,?,?,?,?)",
-                (older, "skipped", "post became a reshare", 1000, 1500, 1),
+                (older, "skipped", "post became a reshare", 1699900000, 1700000000, 1),
             )
             db.execute(
                 "INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen) VALUES (?,?,?,?,?,?)",
-                (newer, "skipped", queue_module.SHORT_RESHARE_REASON, 2000, 3000, 1),
+                (newer, "skipped", queue_module.SHORT_RESHARE_REASON, 1700000000, 1700150000, 1),
             )
         environment = {"MIRROR_STATE_DIR": str(state), "LINKEDIN_ORGANIZATION_URN": ORG}
         with (
@@ -926,10 +926,10 @@ class QueueTests(unittest.TestCase):
         start = lines.index("Skipped reshares:")
         self.assertEqual(len(lines[start:]), 4)
         for line, urn, last_seen in (
-            (lines[start + 1], newer, 3000),
-            (lines[start + 2], older, 1500),
+            (lines[start + 1], newer, "2023-11-16"),
+            (lines[start + 2], older, "2023-11-14"),
         ):
-            self.assertIn(datetime.fromtimestamp(last_seen, UTC).isoformat(), line)
+            self.assertTrue(line.startswith(f"  {last_seen}  "), line)
             self.assertIn(urn, line)
             self.assertIn(f"https://www.linkedin.com/feed/update/{urn}/", line)
         self.assertIn("sudo linkedin-wordpress-mirror fetch <urn>", lines[start + 3])

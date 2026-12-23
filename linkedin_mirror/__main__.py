@@ -54,7 +54,7 @@ def print_report(report: dict) -> None:
         print("\nSkipped reshares:")
         for entry in reshares:
             link = f"https://www.linkedin.com/feed/update/{entry['urn']}/"
-            print(f"  {entry['last_seen']}  {entry['urn']}  {link}")
+            print(f"  {entry['last_seen'][:10]}  {entry['urn']}  {link}")
         print("  To import one: sudo linkedin-wordpress-mirror fetch <urn>")
 
 
