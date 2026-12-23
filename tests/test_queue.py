@@ -493,14 +493,15 @@ class QueueTests(unittest.TestCase):
         reshare = "urn:li:share:1000000000000000005"
         deleted = "urn:li:share:1000000000000000006"
         blocked_image = "urn:li:image:ExampleBlocked"
-        self.queue.prepare(
-            batch(
-                raw_post(),
-                raw_post(ready),
-                raw_post(blocked, images=(blocked_image,)),
-                raw_post(reshare, reshareContext={"parent": "urn:li:share:5"}),
+        with patch.object(queue_module.time, "time", return_value=1700000000):
+            self.queue.prepare(
+                batch(
+                    raw_post(),
+                    raw_post(ready),
+                    raw_post(blocked, images=(blocked_image,)),
+                    raw_post(reshare, reshareContext={"parent": "urn:li:share:5"}),
+                )
             )
-        )
         self.assertTrue(process_one(self.queue, FakeWordPress(), self.root, downloader=fake_download))
         unavailable = {"results": {blocked_image: {"id": blocked_image, "status": "NOT_FOUND"}}}
         for _ in range(3):
@@ -510,6 +511,7 @@ class QueueTests(unittest.TestCase):
         self.queue.prepare({"results": {}, "errors": {deleted: {"status": 404}}})
 
         report = self.queue.report()
+        seen_at = datetime.fromtimestamp(1700000000, UTC).isoformat()
         self.assertEqual(
             report,
             {
@@ -524,6 +526,14 @@ class QueueTests(unittest.TestCase):
                 "reasons": [
                     {"outcome": "rejected", "reason": "LinkedIn reported status 503", "count": 1},
                     {"outcome": "skipped", "reason": queue_module.SHORT_RESHARE_REASON, "count": 1},
+                ],
+                "skipped_reshares": [
+                    {
+                        "urn": reshare,
+                        "reason": queue_module.SHORT_RESHARE_REASON,
+                        "first_seen": seen_at,
+                        "last_seen": seen_at,
+                    }
                 ],
             },
         )
@@ -822,6 +832,10 @@ class QueueTests(unittest.TestCase):
         self.assertIn("LinkedIn reported status 503", text)
         self.assertIn("Skipped reasons:", text)
         self.assertIn(queue_module.SHORT_RESHARE_REASON, text)
+        self.assertIn("Skipped reshares:", text)
+        self.assertIn(reshare, text)
+        self.assertIn(f"https://www.linkedin.com/feed/update/{reshare}/", text)
+        self.assertIn("sudo linkedin-wordpress-mirror fetch <urn>", text)
 
         with (
             patch.dict(os.environ, environment, clear=False),
@@ -830,6 +844,116 @@ class QueueTests(unittest.TestCase):
         ):
             main()
         self.assertEqual(json.loads(out.getvalue()), queue.report())
+
+    def test_report_lists_skipped_reshares_newest_first_with_both_dates(self):
+        first = "urn:li:share:1000000000000000031"
+        second = "urn:li:share:1000000000000000032"
+        legacy = "urn:li:share:1000000000000000033"
+        with_job = "urn:li:share:1000000000000000034"
+        with patch.object(queue_module.time, "time", return_value=1000):
+            self.queue.prepare(batch(reshare(first, "A short reshare.")))
+        with patch.object(queue_module.time, "time", return_value=2000):
+            self.queue.prepare(batch(reshare(second, "Another short reshare.")))
+        with patch.object(queue_module.time, "time", return_value=3000):
+            self.queue.prepare(batch(reshare(first, "A short reshare.")))
+        with self.queue.connect() as db:
+            db.execute(
+                "INSERT INTO jobs (urn,payload,published_ms,state) VALUES (?,?,?,?)",
+                (with_job, None, 1669550430000, "imported"),
+            )
+            db.execute(
+                "INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen) VALUES (?,?,?,?,?,?)",
+                (with_job, "skipped", queue_module.SHORT_RESHARE_REASON, 4000, 4000, 1),
+            )
+            db.execute(
+                "INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen) VALUES (?,?,?,?,?,?)",
+                (legacy, "skipped", "post became a reshare", 500, 1500, 1),
+            )
+
+        report = self.queue.report()
+
+        def seen_at(seconds):
+            return datetime.fromtimestamp(seconds, UTC).isoformat()
+
+        self.assertEqual(
+            report["skipped_reshares"],
+            [
+                {
+                    "urn": first,
+                    "reason": queue_module.SHORT_RESHARE_REASON,
+                    "first_seen": seen_at(1000),
+                    "last_seen": seen_at(3000),
+                },
+                {
+                    "urn": second,
+                    "reason": queue_module.SHORT_RESHARE_REASON,
+                    "first_seen": seen_at(2000),
+                    "last_seen": seen_at(2000),
+                },
+                {
+                    "urn": legacy,
+                    "reason": "post became a reshare",
+                    "first_seen": seen_at(500),
+                    "last_seen": seen_at(1500),
+                },
+            ],
+        )
+        self.assertEqual((report["total"], report["imported"], report["skipped"]), (4, 1, 3))
+
+    def test_report_command_lists_skipped_reshares_newest_first_in_text(self):
+        state = self.root / "report-reshares-text"
+        state.mkdir()
+        queue = Queue(state / "queue.sqlite3", ORG)
+        older = "urn:li:share:1000000000000000041"
+        newer = "urn:li:share:1000000000000000042"
+        with queue.connect() as db:
+            db.execute(
+                "INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen) VALUES (?,?,?,?,?,?)",
+                (older, "skipped", "post became a reshare", 1000, 1500, 1),
+            )
+            db.execute(
+                "INSERT INTO seen_posts (urn,outcome,reason,first_seen,last_seen,seen) VALUES (?,?,?,?,?,?)",
+                (newer, "skipped", queue_module.SHORT_RESHARE_REASON, 2000, 3000, 1),
+            )
+        environment = {"MIRROR_STATE_DIR": str(state), "LINKEDIN_ORGANIZATION_URN": ORG}
+        with (
+            patch.dict(os.environ, environment, clear=False),
+            patch.object(sys, "argv", ["linkedin-wordpress-mirror", "report"]),
+            redirect_stdout(StringIO()) as out,
+        ):
+            main()
+        lines = out.getvalue().splitlines()
+        start = lines.index("Skipped reshares:")
+        self.assertEqual(len(lines[start:]), 4)
+        for line, urn, last_seen in (
+            (lines[start + 1], newer, 3000),
+            (lines[start + 2], older, 1500),
+        ):
+            self.assertIn(datetime.fromtimestamp(last_seen, UTC).isoformat(), line)
+            self.assertIn(urn, line)
+            self.assertIn(f"https://www.linkedin.com/feed/update/{urn}/", line)
+        self.assertIn("sudo linkedin-wordpress-mirror fetch <urn>", lines[start + 3])
+
+    def test_report_omits_the_skipped_reshares_section_when_there_are_none(self):
+        state = self.root / "report-no-reshares"
+        state.mkdir()
+        queue = Queue(state / "queue.sqlite3", ORG)
+        queue.prepare(batch(raw_post()))
+        environment = {"MIRROR_STATE_DIR": str(state), "LINKEDIN_ORGANIZATION_URN": ORG}
+        with (
+            patch.dict(os.environ, environment, clear=False),
+            patch.object(sys, "argv", ["linkedin-wordpress-mirror", "report"]),
+            redirect_stdout(StringIO()) as out,
+        ):
+            main()
+        self.assertNotIn("Skipped reshares:", out.getvalue())
+        with (
+            patch.dict(os.environ, environment, clear=False),
+            patch.object(sys, "argv", ["linkedin-wordpress-mirror", "report", "--json"]),
+            redirect_stdout(StringIO()) as out,
+        ):
+            main()
+        self.assertEqual(json.loads(out.getvalue())["skipped_reshares"], [])
 
     def test_ineligible_or_missing_payload_fails_once_without_retrying(self):
         self.queue.prepare(batch(raw_post()))

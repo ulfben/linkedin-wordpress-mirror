@@ -772,6 +772,24 @@ class Queue:
                     """
                 ).fetchall()
             ]
+            skipped_reshares = [
+                {
+                    "urn": row["urn"],
+                    "reason": row["reason"],
+                    "first_seen": datetime.fromtimestamp(row["first_seen"], UTC).isoformat(),
+                    "last_seen": datetime.fromtimestamp(row["last_seen"], UTC).isoformat(),
+                }
+                for row in db.execute(
+                    """
+                    SELECT urn, reason, first_seen, last_seen FROM seen_posts
+                    WHERE outcome='skipped'
+                      AND reason IN (?, 'post became a reshare')
+                      AND urn NOT IN (SELECT urn FROM jobs)
+                    ORDER BY last_seen DESC, urn
+                    """,
+                    (SHORT_RESHARE_REASON,),
+                ).fetchall()
+            ]
         return {
             "total": total,
             "imported": jobs.get("imported", 0),
@@ -782,4 +800,5 @@ class Queue:
             "rejected": outcomes.get("rejected", 0),
             "skipped": outcomes.get("skipped", 0),
             "reasons": reasons,
+            "skipped_reshares": skipped_reshares,
         }

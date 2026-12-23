@@ -49,6 +49,13 @@ def print_report(report: dict) -> None:
             print(f"\n{title}:")
             for row in rows:
                 print(f"  {row['count']:>3}  {row['reason']}")
+    reshares = report["skipped_reshares"]
+    if reshares:
+        print("\nSkipped reshares:")
+        for entry in reshares:
+            link = f"https://www.linkedin.com/feed/update/{entry['urn']}/"
+            print(f"  {entry['last_seen']}  {entry['urn']}  {link}")
+        print("  To import one: sudo linkedin-wordpress-mirror fetch <urn>")
 
 
 def build_app(queue: Queue, token: str):
