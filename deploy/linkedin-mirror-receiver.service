@@ -1,0 +1,30 @@
+[Unit]
+Description=LinkedIn WordPress Mirror receiver
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=linkedin-mirror
+Group=linkedin-mirror
+WorkingDirectory=/opt/linkedin-mirror
+EnvironmentFile=/etc/linkedin-mirror/environment
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/linkedin-mirror
+ExecStart=/opt/linkedin-mirror/.venv/bin/gunicorn --bind 127.0.0.1:8765 --workers 1 --threads 2 'linkedin_mirror.__main__:create_app()'
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

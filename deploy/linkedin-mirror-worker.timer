@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the LinkedIn WordPress Mirror worker every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+Unit=linkedin-mirror-worker.service
+
+[Install]
+WantedBy=timers.target

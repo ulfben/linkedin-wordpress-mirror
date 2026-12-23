@@ -1,0 +1,13 @@
+# Settings for LinkedIn WordPress Mirror. See docs/configuration.md.
+LINKEDIN_ORGANIZATION_URN=urn:li:organization:123456
+MIRROR_TOKEN=REPLACE_WITH_RANDOM_SECRET
+MIRROR_STATE_DIR=/var/lib/linkedin-mirror
+MIRROR_USER=linkedin-mirror
+MIRROR_GROUPS=www-data
+WORDPRESS_PATH=/var/www/example/public_html
+WORDPRESS_AUTHOR_ID=1
+WORDPRESS_CATEGORY_ID=0
+WORDPRESS_TAG_ID=0
+WP_CLI=/usr/local/bin/wp
+WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache
+OMIT_TRAILING_PERSON_TAGS=true

@@ -1,160 +1,70 @@
 # Security
 
-## The bridge token
+## Report a vulnerability
 
-The receiver protects `/status`, `/prepare` and `/images` with one bearer
-token, `MIRROR_TOKEN`. Every request must send:
+Use [GitHub's private vulnerability reporting](https://github.com/ulfben/linkedin-wordpress-mirror/security/advisories/new).
+Don't open a public issue, and don't include tokens or private addresses.
 
-```http
-Authorization: Bearer <token>
-```
+## The token
 
-The receiver compares the header with the configured value in constant time.
-A missing or wrong header gets `401 Unauthorized`. The token is the only
-authentication: there are no user accounts and no separate rate limiting.
+Make proves who it is with one secret, `MIRROR_TOKEN`. Someone who has it can
+add posts to your queue, which the importer then saves for review in WordPress.
+They can't publish anything, and can't log in to WordPress or the server.
 
-Use a random token of at least 32 characters. The receiver refuses to start
-with a shorter one. Keep it in `/etc/linkedin-mirror/environment`, owned by
-root and readable by the service user's group (mode `640`), and do not put it
-in the repository, a screenshot or a shared Make blueprint.
+Keep it in the settings file and in Make's connection, nowhere else. To replace
+it:
 
-### Rotate the token
-
-1. Generate a new token:
+1. Create a new one:
 
    ```sh
    python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
    ```
 
-2. Replace `MIRROR_TOKEN` in `/etc/linkedin-mirror/environment`.
-3. Restart the receiver:
+2. Put it in `MIRROR_TOKEN` in `/etc/linkedin-mirror/environment`, and restart
+   the receiver. The old token stops working at once.
 
    ```sh
    sudo systemctl restart linkedin-mirror-receiver.service
    ```
 
-4. In Make, create a connection with the new token, choose it in the HTTP
+3. In Make, create a connection with the new token, choose it in the HTTP
    modules of all three scenarios, and delete the old connection.
 
-The old token stops working as soon as the receiver restarts. Until Make is
-updated, its requests get `401 Unauthorized`.
+## On the server
 
-## Loopback and TLS
+The [installation guide](docs/deployment.md) sets this up:
 
-Run Gunicorn on `127.0.0.1:8765` and expose it through the site's TLS reverse
-proxy under a dedicated path. Do not bind the receiver to a public address.
-The proxy must forward the `Authorization` header.
+- **The receiver isn't public.** It listens on `127.0.0.1`, and your web server
+  passes requests on over HTTPS. Requests without the token are refused, and so
+  are those over 4 MB.
+- **Nothing runs as root.** Commands started with `sudo` read the settings, then
+  switch to the service user before doing anything else. They refuse to run if
+  they can't.
+- **The services can write to very little.** The receiver can write only to the
+  queue's folder, and the worker also to WordPress's uploads. Neither can change
+  its own code or WordPress itself.
+- **Only the worker can read `wp-config.php`.** The receiver, which takes
+  requests from outside, isn't in the web server's group. Keep it that way.
 
-The receiver accepts only JSON POST bodies, rejects bodies larger than 4 MiB,
-and returns `404` for authenticated requests to unknown endpoints. A valid
-token can queue posts and image URLs and can make the worker create WordPress
-posts in Pending Review. It cannot publish them.
+| Path | Owner | Mode |
+|---|---|---|
+| `/opt/linkedin-mirror` | root | `755` |
+| `/etc/linkedin-mirror/environment` | root, readable by the service's group | `640` |
+| `/var/lib/linkedin-mirror` | the service user | `700` |
+| `/var/lib/linkedin-mirror/queue.sqlite3` | the service user | `600` |
 
-## File permissions
+Commands you run by hand use the service user and its groups, but not the
+restrictions in the systemd units.
 
-- `/opt/linkedin-mirror`: owned by root and mode `755`. The service user can
-  read and execute the checkout and its virtual environment but cannot change
-  them. Build the virtual environment as root, and run `git pull` and `pip`
-  as root when updating.
-- `/etc/linkedin-mirror/environment`: owned by root, group-readable by the
-  service user, mode `640`. A command started as root refuses it if anyone
-  else owns it or group or others can write to it.
-- `MIRROR_STATE_DIR`: mode `700`, owned by the service user. `queue.sqlite3`
-  is mode `600`.
-- The receiver unit sets `UMask=0077`. The worker sets `UMask=0027` so media
-  files it creates are readable by the web server; the state directory's
-  `700` mode keeps the queue private.
+## Content from LinkedIn
 
-Both systemd units run the processes as an unprivileged user with
-`NoNewPrivileges=true`, `PrivateTmp=true`, `ProtectSystem=strict`,
-`ProtectHome=true`, `ProtectKernelTunables=true`,
-`ProtectKernelModules=true`, `ProtectControlGroups=true`,
-`RestrictSUIDSGID=true`, `LockPersonality=true`,
-`RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` and
-`SystemCallArchitectures=native`. `ProtectSystem=strict` makes the whole
-filesystem read-only except the directories listed in `ReadWritePaths`. The
-receiver may write only the state directory. The worker may write the state
-directory and `wp-content/uploads`; WordPress core and the application
-checkout stay read-only. The worker sets `WP_CLI_CACHE_DIR` under the state
-directory because its root-owned home is not writable.
+Posts, links and page titles come from outside and are not trusted:
 
-The worker is the only service that receives the web server's group, through
-`SupplementaryGroups=www-data` in its unit. The receiver unit deliberately has no
-`SupplementaryGroups=`, so the internet-facing process cannot read a
-`wp-config.php` that only that group can read. A command run by hand gets the
-same group through `MIRROR_GROUPS=www-data`.
+- Text is escaped, so it can't add HTML, scripts or WordPress shortcodes.
+- Images are downloaded only from LinkedIn's own servers, over HTTPS, up to
+  25 MB each.
+- Page titles are fetched only from public addresses, never from your internal
+  network, and at most 512 KB is read. Redirects are checked in the same way.
 
-The state directory holds `queue.sqlite3`, which contains the LinkedIn source
-URN, post metadata, image download URLs, WordPress IDs and any stored error
-class. Imported jobs discard their payload and image rows and clear signed
-download URLs, but the queue still records which posts were imported.
-
-The queue creates the state directory with mode `700` and `queue.sqlite3`
-with mode `600`, whatever the umask. Check both after changing the service
-user or moving the directory.
-
-The worker account needs to read the WordPress installation, run WP-CLI and
-write `wp-content/uploads`. Give it only the access WordPress needs; do not
-run the receiver or worker as root. The one exception is the installed
-`linkedin-wordpress-mirror` command: it may be started with `sudo`, but it
-drops root before it does any work. The receiver needs only the state
-directory and its loopback socket.
-
-The receiver and worker can share one account. A separate receiver account is
-optional and only worth it when the receiver is exposed beyond loopback: it
-costs two accounts, a shared group on the state directory, and a token both
-can read, and the queue's `700` directory and `600` database would have to be
-relaxed before the two accounts could share them.
-
-## What runs as root
-
-`sudo linkedin-wordpress-mirror` starts as root only long enough to read the
-settings file and prove that its owner and mode are safe. It then resolves
-`MIRROR_USER` and `MIRROR_GROUPS`, sets the supplementary groups, the group
-and the user, and checks that the real, effective and saved user IDs all
-changed. An unknown user or group, or any user or group ID `0`, stops the
-command while it is still safe to do so; there is no option to keep running
-as root.
-
-Only then does the command open the queue, run WP-CLI or create a file. The
-environment is replaced by the settings plus `HOME`, `USER`, `LOGNAME` and a
-fixed `PATH`, the working directory becomes `/`, and the worker's `0027`
-umask is set. `serve` and `work` use the same path when started with `sudo`;
-the normal units start them as the service user already.
-
-A command run by hand is **not** inside the systemd unit's sandbox. It has
-the service user's own permissions and groups, but not `ProtectSystem`,
-`ProtectHome`, `PrivateTmp`, the unit's `ReadWritePaths` or the rest of the
-unit hardening. Use the units for routine work; use the command for checks,
-`fetch`, `reconcile`, `retry`, `status` and `report`.
-
-## Content from LinkedIn is untrusted
-
-Post text, links, image alt text and fetched page titles are data from
-another service. The importer does not execute remote HTML or JavaScript.
-It escapes text for HTML, writes square brackets in text and link labels as
-HTML entities so they cannot become WordPress shortcodes, resolves links,
-builds WordPress blocks and imports images as media files. Treat every
-imported post as untrusted until you have reviewed it.
-
-One current limit matters:
-
-- A page title comes from a remote page. It is escaped when rendered, but the
-  page itself is controlled by whoever owns the link.
-
-Images are fetched only from HTTPS hosts under `*.licdn.com` or
-`*.licdn-ei.com`, on port 443, with redirects checked, and with a 25 MiB
-limit. Page-title fetches use only globally routable addresses, refusing 6to4,
-Teredo and NAT64 transitions, and stop at
-512 KiB; redirects are followed as separate requests, and each target is
-checked the same way. Short-link resolution follows only LinkedIn's
-short-link and safety redirects.
-
-## Report a vulnerability
-
-Use GitHub's private vulnerability reporting on the repository:
-
-<https://github.com/ulfben/linkedin-wordpress-mirror/security/advisories/new>
-
-Do not open a public issue for a security problem. Do not include tokens,
-private URLs or other secrets in a report.
+The wording of a page title is still up to whoever owns the page. Read each
+post before you publish it.
