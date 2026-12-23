@@ -15,9 +15,16 @@ the web server's group is `www-data`. Change both to match your server.
 
 ## 1. Install the importer
 
+Create a user for the importer to run as. It can't log in:
+
 ```sh
 sudo useradd --system --user-group --home-dir /opt/linkedin-mirror \
   --shell /usr/sbin/nologin linkedin-mirror
+```
+
+Download the importer to `/opt/linkedin-mirror` and install it:
+
+```sh
 sudo -H git clone https://github.com/ulfben/linkedin-wordpress-mirror.git \
   /opt/linkedin-mirror
 sudo -H python3 -m venv /opt/linkedin-mirror/.venv
@@ -27,14 +34,12 @@ sudo ln -s /opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror \
   /usr/local/bin/linkedin-wordpress-mirror
 ```
 
-Create the folders for the queue and the settings:
+Create a folder for the queue, and one for the settings:
 
 ```sh
 sudo install -d -m 700 -o linkedin-mirror -g linkedin-mirror /var/lib/linkedin-mirror
 sudo install -d -m 750 -o root -g linkedin-mirror /etc/linkedin-mirror
 ```
-
-The code stays owned by root, so the service can't change the program it runs.
 
 ## 2. Let it write to the uploads folder
 
