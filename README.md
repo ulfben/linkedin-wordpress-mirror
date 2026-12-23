@@ -17,7 +17,7 @@ It's currently running at the Department of Game Design at Uppsala University, w
 
 ## What it does
 
-- Imports original public posts from your organisation, skipping reshares.
+- Imports original public posts from your organisation, and reshares with 200 characters or more of their own text, marked for review. Shorter reshares are skipped and listed by `report` so you can fetch one.
 - Preserves text, paragraphs, line breaks, hashtags and organisation mentions, with square brackets escaped so imported text can't become a WordPress shortcode.
 - Resolves shortened links, retrieves descriptive page titles and strips tracking parameters.
 - Turns YouTube links into native, responsive WordPress embeds.

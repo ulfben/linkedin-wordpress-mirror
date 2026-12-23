@@ -11,9 +11,8 @@ from .text import (
     Mention,
     html_inline,
     html_url,
-    little_tokens,
     parse_little,
-    person_tag_list,
+    split_commentary,
 )
 
 PLAIN_PARAGRAPH = re.compile(r"<!-- wp:paragraph -->\n<p>(.*?)</p>\n<!-- /wp:paragraph -->", re.DOTALL)
@@ -21,6 +20,8 @@ EMBED_ATTRIBUTES = re.compile(r"<!-- wp:embed (\{.*?\}) -->", re.DOTALL)
 HTML_LINK = re.compile(r'<a href="([^"]+)">[^<]*</a>')
 LINE_END = re.compile(r"\s*(?:[.,!?;:]\s*)?(?=<br\s*/?>|$)")
 BOUNDARY_BREAKS = re.compile(r"^(?:\s|<br\s*/?>)+|(?:\s|<br\s*/?>)+$", re.I)
+TITLE_LIMIT = 100
+RESHARE_PREFIX = "Reshare: "
 
 
 def render_tokens(tokens: list[str | Mention], resolver) -> str:
@@ -141,18 +142,34 @@ def image_block(attachment: Attachment, alt: str) -> str:
     )
 
 
-def post_title(paragraphs: list[str]) -> str:
+def post_title(paragraphs: list[str], prefix: str = "") -> str:
     if not paragraphs:
-        return "LinkedIn post"
-    lines = [line.strip() for line in parse_little(paragraphs[0]).split("\n") if line.strip()]
-    if not lines:
-        return "LinkedIn post"
-    title = lines[0]
-    # A short opening such as "Come Join US!" is sometimes followed by the
-    # actual heading on the next line of the same paragraph.
-    if len(title.split()) <= 3 and len(lines) > 1 and len(lines[1]) >= 20 and not URL_PATTERN.match(lines[1]):
-        title += " – " + lines[1]
-    return title if len(title) <= 100 else title[:100].rsplit(" ", 1)[0].rstrip() + "…"
+        title = "LinkedIn post"
+    else:
+        lines = [line.strip() for line in parse_little(paragraphs[0]).split("\n") if line.strip()]
+        if not lines:
+            title = "LinkedIn post"
+        else:
+            title = lines[0]
+            # A short opening such as "Come Join US!" is sometimes followed by the
+            # actual heading on the next line of the same paragraph.
+            if len(title.split()) <= 3 and len(lines) > 1 and len(lines[1]) >= 20 and not URL_PATTERN.match(lines[1]):
+                title += " – " + lines[1]
+    limit = TITLE_LIMIT - len(prefix)
+    if len(title) > limit:
+        title = title[:limit].rsplit(" ", 1)[0].rstrip() + "…"
+    return prefix + title
+
+
+def linkedin_post_url(urn: str) -> str:
+    return f"https://www.linkedin.com/feed/update/{urn}/"
+
+
+def reshare_note(urn: str) -> str:
+    return (
+        f'Reshare: see <a href="{linkedin_post_url(urn)}">the shared post on LinkedIn</a>. '
+        'Remove this line and "Reshare:" in the title before publishing.'
+    )
 
 
 def render_post(
@@ -160,23 +177,19 @@ def render_post(
 ) -> tuple[str, str, int | None]:
     if [image.urn for image in post.images] != [attachment.urn for attachment in attachments]:
         raise ValueError("Imported images are incomplete or out of order")
-    normalized = post.commentary.replace("\r\n", "\n").replace("\r", "\n")
-    paragraphs = [p for p in re.split(r"\n(?:[^\S\n]*\n)+", normalized) if p.strip()]
-    tokens = [little_tokens(paragraph) for paragraph in paragraphs]
-    if omit_trailing_people:
-        while tokens and person_tag_list(tokens[-1]):
-            tokens.pop()
-            paragraphs.pop()
+    paragraphs, tokens = split_commentary(post.commentary, omit_trailing_people=omit_trailing_people)
     resolver = resolver or link_resolver()
     blocks = []
+    if post.is_reshare:
+        blocks.append(paragraph_block(reshare_note(post.urn)))
     for paragraph in tokens:
         html = render_tokens(paragraph, resolver)
         blocks.append(embed_youtube_links(paragraph_block(html)))
     blocks.extend(image_block(attachment, ref.alt) for ref, attachment in zip(post.images, attachments, strict=True))
     blocks.append(
         '<!-- wp:paragraph -->\n<p><em><a href="'
-        f'https://www.linkedin.com/feed/update/{post.urn}/">Originally posted on LinkedIn</a></em></p>\n'
+        f'{linkedin_post_url(post.urn)}">Originally posted on LinkedIn</a></em></p>\n'
         "<!-- /wp:paragraph -->"
     )
-    title = post_title(paragraphs)
+    title = post_title(paragraphs, RESHARE_PREFIX if post.is_reshare else "")
     return title, "\n\n".join(blocks), attachments[0].id if attachments else None

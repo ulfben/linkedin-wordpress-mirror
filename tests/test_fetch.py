@@ -14,7 +14,7 @@ from linkedin_mirror.fetch import fetch_post
 from linkedin_mirror.queue import Queue
 from linkedin_mirror.wordpress import WordPressError
 from tests.test_queue import batch
-from tests.test_transform import IMAGE, ORG, URN, raw_post
+from tests.test_transform import IMAGE, ORG, OTHER_ORG, URN, raw_post
 
 BAD = "urn:li:share:1000000000000000002"
 
@@ -307,11 +307,11 @@ class FetchAnswerTests(unittest.TestCase):
             [{"urn": URN, "reason": "LinkedIn reports the requested post no longer exists", "seen": 1}],
         )
 
-    def test_a_requested_reshare_is_skipped_and_the_old_import_survives(self):
+    def test_a_requested_ineligible_post_is_skipped_and_the_old_import_survives(self):
         self.queue.prepare(batch(raw_post()))
         self.queue.finish(URN, 77)
         self.queue.request(URN)
-        response = batch(raw_post(reshareContext={"parent": "urn:li:share:5"}))
+        response = batch(raw_post(author=OTHER_ORG))
         prepared = self.answer([URN], response)
         self.assertEqual(prepared["skipped"], 1)
         self.assertEqual(self.queue.status()["requests"], [])

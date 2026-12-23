@@ -10,6 +10,7 @@ from linkedin_mirror.render import Attachment, embed_youtube_links, paragraph_bl
 from linkedin_mirror.text import parse_little
 
 ORG = "urn:li:organization:12345"
+OTHER_ORG = "urn:li:organization:54321"
 URN = "urn:li:share:1000000000000000000"
 IMAGE = "urn:li:image:ExampleA"
 
@@ -32,12 +33,21 @@ def raw_post(urn=URN, commentary="A post", images=(), **extra):
 
 
 class TransformTests(unittest.TestCase):
-    def test_extracts_supported_media_and_skips_reshares(self):
+    def test_extracts_supported_media_and_accepts_reshares(self):
         self.assertEqual(parse_post(raw_post(images=(IMAGE,)), ORG).images, (ImageRef(IMAGE, "First image"),))
         multi = parse_post(raw_post(images=(IMAGE, "urn:li:image:ExampleB", "urn:li:video:3")), ORG)
         self.assertEqual([image.urn for image in multi.images], [IMAGE, "urn:li:image:ExampleB"])
         self.assertEqual(parse_post(raw_post(images=("urn:li:video:3",)), ORG).images, ())
-        self.assertIsNone(parse_post({**raw_post(), "reshareContext": {"parent": "urn:li:share:5"}}, ORG))
+        self.assertFalse(parse_post(raw_post(), ORG).is_reshare)
+        reshare = parse_post({**raw_post(), "reshareContext": {"parent": "urn:li:share:5"}}, ORG)
+        self.assertTrue(reshare.is_reshare)
+        self.assertEqual(reshare.commentary, "A post")
+        self.assertIsNone(
+            parse_post({**raw_post(author=OTHER_ORG), "reshareContext": {"parent": "urn:li:share:5"}}, ORG)
+        )
+        self.assertIsNone(
+            parse_post({**raw_post(visibility="PRIVATE"), "reshareContext": {"parent": "urn:li:share:5"}}, ORG)
+        )
         self.assertEqual(parse_post(raw_post(), ORG).published_at, datetime.fromtimestamp(1669550430, UTC))
 
     def test_null_optional_media_fields_mean_no_images(self):
@@ -144,6 +154,42 @@ class TransformTests(unittest.TestCase):
         self.assertIn("Join us!<br />SUBSTITUTE LECTURER IN GAME DESIGN", html)
         link_post = parse_post(raw_post(commentary="Read more\nhttps://example.test/long-news-address"), ORG)
         self.assertEqual(render_post(link_post, [])[0], "Read more")
+
+    def test_reshare_title_and_editor_note(self):
+        post = parse_post(
+            {**raw_post(commentary="Shared news with our own take."), "reshareContext": {"parent": "urn:li:share:5"}},
+            ORG,
+        )
+        title, html, featured = render_post(post, [], resolver=lambda url: url)
+        self.assertEqual(title, "Reshare: Shared news with our own take.")
+        self.assertIsNone(featured)
+        first_block, rest = html.split("\n\n", 1)
+        self.assertEqual(
+            first_block,
+            "<!-- wp:paragraph -->\n<p>Reshare: see "
+            f'<a href="https://www.linkedin.com/feed/update/{URN}/">the shared post on LinkedIn</a>. '
+            'Remove this line and "Reshare:" in the title before publishing.</p>\n<!-- /wp:paragraph -->',
+        )
+        self.assertIn("Shared news with our own take.", rest)
+        self.assertTrue(html.endswith("Originally posted on LinkedIn</a></em></p>\n<!-- /wp:paragraph -->"))
+        plain_title, plain_html, _ = render_post(parse_post(raw_post(commentary="A plain post."), ORG), [])
+        self.assertEqual(plain_title, "A plain post.")
+        self.assertNotIn("Remove this line", plain_html)
+
+    def test_reshare_title_keeps_the_whole_title_within_the_limit(self):
+        long_text = " ".join(["heading"] * 30)
+        post = parse_post({**raw_post(commentary=long_text), "reshareContext": {"parent": "urn:li:share:5"}}, ORG)
+        title, _, _ = render_post(post, [])
+        self.assertTrue(title.startswith("Reshare: "))
+        self.assertTrue(title.endswith("…"))
+        self.assertLessEqual(len(title.removesuffix("…")), 100)
+        self.assertLessEqual(len(title), 101)
+        single_word = parse_post(
+            {**raw_post(commentary="a" * 200), "reshareContext": {"parent": "urn:li:share:5"}}, ORG
+        )
+        word_title, _, _ = render_post(single_word, [])
+        self.assertTrue(word_title.startswith("Reshare: a"))
+        self.assertLessEqual(len(word_title.removesuffix("…")), 100)
 
     def test_url_resolution_and_tracking(self):
         calls = []

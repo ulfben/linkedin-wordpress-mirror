@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import shutil
 import stat
 import subprocess
@@ -12,7 +13,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from linkedin_mirror.model import ImageRef, Post
+from linkedin_mirror.model import ImageRef, Post, parse_post
 from linkedin_mirror.queue import Queue
 from linkedin_mirror.reconcile import compare
 from linkedin_mirror.render import Attachment, render_post
@@ -183,6 +184,13 @@ class WordPressIntegrationTests(unittest.TestCase):
 
     def field(self, post_id, field):
         return self.wp("post", "get", str(post_id), f"--field={field}").stdout.strip()
+
+    def blocks(self, post_id):
+        result = self.wp(
+            "eval",
+            f"echo wp_json_encode(parse_blocks(get_post_field('post_content', {post_id})));",
+        )
+        return [block for block in json.loads(result.stdout) if block["blockName"] or block["innerHTML"].strip()]
 
     def term_ids(self, post_id, taxonomy):
         return {
@@ -447,6 +455,113 @@ class WordPressIntegrationTests(unittest.TestCase):
             ).stdout.strip(),
             "1",
         )
+
+    def test_importing_a_reshare_marks_it_for_review(self):
+        state = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, state, ignore_errors=True)
+        queue = Queue(state / "queue.sqlite3", TEST_ORG)
+        commentary = "A partner has news worth sharing with our readers.\n\n" + ("More details about the work. " * 8)
+        raw = raw_post(
+            self.urn,
+            commentary=commentary,
+            reshareContext={"parent": "urn:li:share:5", "root": "urn:li:share:5"},
+        )
+        post = parse_post(raw, TEST_ORG)
+        self.assertTrue(post.is_reshare)
+        source_url = f"https://www.linkedin.com/feed/update/{self.urn}/"
+        self.create_post(
+            f'<!-- wp:paragraph --><p>Read <a href="{source_url}">this reshare</a>.</p><!-- /wp:paragraph -->\n\n'
+            "<!-- wp:paragraph --><p>An unrelated post.</p><!-- /wp:paragraph -->",
+            status="publish",
+            title="Unrelated link to a reshare",
+        )
+        self.assertIsNone(self.adapter.find_post(post))
+
+        prepared = queue.prepare(batch(raw))
+        self.assertEqual((prepared["accepted"], prepared["skipped"]), (1, 0))
+        self.assertTrue(process_one(queue, self.adapter, state))
+        with queue.connect() as db:
+            job = dict(db.execute("SELECT state, wp_id FROM jobs WHERE urn=?", (self.urn,)).fetchone())
+        self.assertEqual(job["state"], "imported")
+        wp_id = job["wp_id"]
+        self.created_posts.append(wp_id)
+
+        title = f"Reshare: {commentary.splitlines()[0]}"
+        self.assertEqual(self.field(wp_id, "post_status"), "pending")
+        self.assertEqual(self.field(wp_id, "post_title"), title)
+        self.assertEqual(self.field(wp_id, "post_date"), "2022-11-27 21:00:30")
+        self.assertEqual(self.field(wp_id, "post_date_gmt"), "2022-11-27 12:00:30")
+        self.assertEqual(int(self.field(wp_id, "post_author")), self.author)
+        self.assertEqual(self.term_ids(wp_id, "category"), {self.category})
+        self.assertEqual(self.term_ids(wp_id, "post_tag"), {self.tag})
+        blocks = self.blocks(wp_id)
+        first, last = blocks[0], blocks[-1]
+        self.assertEqual(first["blockName"], "core/paragraph")
+        self.assertIn(f'href="{source_url}"', first["innerHTML"])
+        self.assertEqual(
+            re.sub(r"<[^>]+>", "", first["innerHTML"]).strip(),
+            'Reshare: see the shared post on LinkedIn. Remove this line and "Reshare:" in the title before publishing.',
+        )
+        self.assertEqual(last["blockName"], "core/paragraph")
+        self.assertIn("Originally posted on LinkedIn", last["innerHTML"])
+        self.assertIn(f'href="{source_url}"', last["innerHTML"])
+        self.assertEqual(self.adapter.find_post(post), wp_id)
+
+        def matching_posts(status):
+            return self.wp(
+                "post",
+                "list",
+                "--post_type=post",
+                f"--post_status={status}",
+                "--meta_key=_linkedin_mirror_source",
+                f"--meta_value={self.urn}",
+                "--format=count",
+            ).stdout.strip()
+
+        prepared = queue.prepare(batch(raw))
+        self.assertEqual((prepared["accepted"], prepared["duplicates"], prepared["skipped"]), (0, 1, 0))
+        self.assertFalse(process_one(queue, self.adapter, state))
+        self.assertEqual(matching_posts("pending,draft,publish,future,private,trash"), "1")
+
+        self.wp("post", "delete", str(wp_id))
+        prepared = queue.prepare(batch(raw))
+        self.assertEqual((prepared["accepted"], prepared["duplicates"], prepared["skipped"]), (0, 1, 0))
+        self.assertFalse(process_one(queue, self.adapter, state))
+        self.assertEqual(matching_posts("pending,draft,publish,future,private"), "0")
+        self.assertEqual(matching_posts("trash"), "1")
+
+    def test_interrupted_reshare_import_is_repaired_in_place(self):
+        commentary = "An interrupted reshare with its own news.\n\n" + ("More details. " * 20)
+        raw = raw_post(
+            self.urn,
+            commentary=commentary,
+            reshareContext={"parent": "urn:li:share:5", "root": "urn:li:share:5"},
+        )
+        post = parse_post(raw, TEST_ORG)
+        title, content, _ = render_post(post, [])
+        draft_id = self.create_post(content, title=title, slug=pending_slug(post.urn))
+        self.wp("post", "meta", "add", str(draft_id), "_linkedin_mirror_source", post.urn)
+        self.assertEqual(
+            self.adapter.call("find_post", urn=post.urn, slug=post.slug),
+            {"id": draft_id, "complete": False},
+        )
+        self.assertIsNone(self.adapter.find_post(post))
+
+        repaired_id = self.adapter.create_draft(post, title, content, None)
+        self.assertEqual(repaired_id, draft_id)
+        self.assertEqual(self.field(draft_id, "post_status"), "pending")
+        self.assertEqual(self.field(draft_id, "post_title"), title)
+        self.assertEqual(self.adapter.find_post(post), draft_id)
+        count = self.wp(
+            "post",
+            "list",
+            "--post_type=post",
+            "--post_status=pending,draft,publish,future,private,trash",
+            "--meta_key=_linkedin_mirror_source",
+            f"--meta_value={self.urn}",
+            "--format=count",
+        ).stdout.strip()
+        self.assertEqual(count, "1")
 
     def test_attribution_only_draft_is_legacy_and_untouched(self):
         post = self.make_post("A draft someone started by hand.")
