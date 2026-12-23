@@ -1,0 +1,29 @@
+[Unit]
+Description=LinkedIn WordPress Mirror worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=linkedin-mirror
+Group=linkedin-mirror
+# Change to the group that can read wp-config.php.
+SupplementaryGroups=www-data
+WorkingDirectory=/opt/linkedin-mirror
+EnvironmentFile=/etc/linkedin-mirror/environment
+UMask=0027
+Environment=WP_CLI_CACHE_DIR=/var/lib/linkedin-mirror/wp-cli-cache
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+# Change the second path to your WordPress uploads folder.
+ReadWritePaths=/var/lib/linkedin-mirror /var/www/example/public_html/wp-content/uploads
+ExecStart=/opt/linkedin-mirror/.venv/bin/linkedin-wordpress-mirror work
