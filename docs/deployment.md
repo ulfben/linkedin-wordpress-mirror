@@ -54,17 +54,17 @@ sudo find /var/www/example/public_html/wp-content/uploads -type d -exec chmod g+
 
 ## 3. Fill in the settings
 
-Create the settings file and a random token:
+Create the settings file, and put a random token in it:
 
 ```sh
 sudo install -m 640 -o root -g linkedin-mirror \
   /opt/linkedin-mirror/deploy/environment.example /etc/linkedin-mirror/environment
-python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+sudo sed -i "s/REPLACE_WITH_RANDOM_SECRET/$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')/" \
+  /etc/linkedin-mirror/environment
 ```
 
 Open the file with `sudo nano /etc/linkedin-mirror/environment` and set:
 
-- `MIRROR_TOKEN`: the token you just created. Make will need it too.
 - `LINKEDIN_ORGANIZATION_URN`: `urn:li:organization:` and your page's number.
   Open the page on LinkedIn as an admin: the number is in the address,
   `linkedin.com/company/12345678/admin/`.
@@ -73,6 +73,8 @@ Open the file with `sudo nano /etc/linkedin-mirror/environment` and set:
   `wp user list --path=/var/www/example/public_html` shows the IDs.
 - `MIRROR_GROUPS`: the web server's group.
 - `WP_CLI`: the path that `which wp` prints.
+
+Leave `MIRROR_TOKEN` as it is. You will copy it to Make later.
 
 [Configuration](configuration.md) describes every setting. Then check them:
 

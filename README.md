@@ -56,6 +56,8 @@ Then:
 2. [Set up Make](docs/make.md) to send it your posts.
 3. [Review and publish](docs/usage.md) what arrives.
 
+Setting it up with an AI assistant? Point it to [AGENTS.md](AGENTS.md).
+
 There are also pages on [settings](docs/configuration.md), [troubleshooting](docs/troubleshooting.md) and [security](SECURITY.md). The [roadmap](docs/roadmap.md) says where the project is going, and [CONTRIBUTING](CONTRIBUTING.md) how to work on it.
 
 ## Status

@@ -5,7 +5,8 @@ your server. You need:
 
 - a Make account; the free plan is enough to start
 - a LinkedIn account that is an admin of the organisation's page
-- the [installed importer](deployment.md), its public address and its token
+- the [installed importer](deployment.md), its public address, and its token:
+  the value of `MIRROR_TOKEN` in `/etc/linkedin-mirror/environment`
 
 There are three scenarios, each a file in [`make/`](../make):
 
