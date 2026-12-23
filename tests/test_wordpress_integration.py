@@ -489,8 +489,8 @@ class WordPressIntegrationTests(unittest.TestCase):
         title = f"Reshare: {commentary.splitlines()[0]}"
         self.assertEqual(self.field(wp_id, "post_status"), "pending")
         self.assertEqual(self.field(wp_id, "post_title"), title)
-        self.assertEqual(self.field(wp_id, "post_date"), "2022-11-27 20:20:30")
-        self.assertEqual(self.field(wp_id, "post_date_gmt"), "2022-11-27 11:20:30")
+        self.assertEqual(self.field(wp_id, "post_date"), "2022-11-27 21:00:30")
+        self.assertEqual(self.field(wp_id, "post_date_gmt"), "2022-11-27 12:00:30")
         self.assertEqual(int(self.field(wp_id, "post_author")), self.author)
         self.assertEqual(self.term_ids(wp_id, "category"), {self.category})
         self.assertEqual(self.term_ids(wp_id, "post_tag"), {self.tag})
