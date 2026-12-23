@@ -18,7 +18,7 @@ from linkedin_mirror.media import valid_download_url
 from linkedin_mirror.queue import Queue
 from linkedin_mirror.render import Attachment
 from linkedin_mirror.worker import process_one
-from tests.test_transform import IMAGE, ORG, URN, raw_post
+from tests.test_transform import IMAGE, ORG, OTHER_ORG, URN, raw_post
 
 BAD = "urn:li:share:1000000000000000002"
 
@@ -87,6 +87,14 @@ def open_queue_in_process(path, ready, results, migration_log=None):
 
 def batch(*posts):
     return {"results": {post["id"]: post for post in posts}}
+
+
+def reshare(urn=URN, commentary="A reshare"):
+    return raw_post(
+        urn,
+        commentary=commentary,
+        reshareContext={"parent": "urn:li:share:5", "root": "urn:li:share:5"},
+    )
 
 
 def bridge_call(app, token, method, path, body=None, content_type="application/json", content_length=None):
@@ -515,7 +523,7 @@ class QueueTests(unittest.TestCase):
                 "skipped": 1,
                 "reasons": [
                     {"outcome": "rejected", "reason": "LinkedIn reported status 503", "count": 1},
-                    {"outcome": "skipped", "reason": "post became a reshare", "count": 1},
+                    {"outcome": "skipped", "reason": queue_module.SHORT_RESHARE_REASON, "count": 1},
                 ],
             },
         )
@@ -531,9 +539,9 @@ class QueueTests(unittest.TestCase):
     def test_report_counts_an_imported_post_once_when_it_later_changes(self):
         self.queue.prepare(batch(raw_post()))
         self.assertTrue(process_one(self.queue, FakeWordPress(), self.root, downloader=fake_download))
-        reshared = batch(raw_post(reshareContext={"parent": "urn:li:share:5"}))
+        changed = batch(raw_post(author=OTHER_ORG))
         rejected = {"results": {}, "errors": {URN: {"status": 503}}}
-        for response in (reshared, rejected):
+        for response in (changed, rejected):
             with self.subTest(response=response):
                 self.queue.prepare(response)
                 report = self.queue.report()
@@ -568,6 +576,117 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(prepared["skipped"], 0)
         self.assertEqual(prepared["rejected"], [])
         self.assertEqual(self.counts(), {"ready": 2})
+
+    def test_reshares_need_200_characters_of_their_own_text(self):
+        cases = (
+            ("urn:li:share:1000000000000000011", "a" * 199, 0, 1),
+            ("urn:li:share:1000000000000000012", "a" * 200, 1, 0),
+            ("urn:li:share:1000000000000000013", "", 0, 1),
+            ("urn:li:share:1000000000000000014", "   \n\n  ", 0, 1),
+        )
+        for urn, commentary, accepted, skipped in cases:
+            with self.subTest(urn=urn):
+                queue = Queue(self.root / f"length-{urn.rsplit(':', 1)[1]}.sqlite3", ORG)
+                prepared = queue.prepare(batch(reshare(urn, commentary)))
+                self.assertEqual(
+                    (prepared["accepted"], prepared["duplicates"], prepared["skipped"]),
+                    (accepted, 0, skipped),
+                )
+                if skipped:
+                    with queue.connect() as db:
+                        row = db.execute("SELECT outcome, reason FROM seen_posts WHERE urn=?", (urn,)).fetchone()
+                    self.assertEqual((row["outcome"], row["reason"]), ("skipped", queue_module.SHORT_RESHARE_REASON))
+                    self.assertEqual(queue.status()["counts"], {})
+                else:
+                    self.assertEqual(queue.status()["counts"], {"ready": 1})
+
+    def test_reshare_length_resolves_markup_and_drops_trailing_person_tags(self):
+        markup = " @[Alice](urn:li:person:1234567890)"
+        trailing = "\n\n@[Alice](urn:li:person:1234567890) @[Bob](urn:li:person:0987654321)"
+        short_markup = "urn:li:share:1000000000000000015"
+        long_markup = "urn:li:share:1000000000000000016"
+        short_people = "urn:li:share:1000000000000000017"
+        long_people = "urn:li:share:1000000000000000018"
+        with patch.dict(os.environ, {"OMIT_TRAILING_PERSON_TAGS": "false"}):
+            prepared = self.queue.prepare(
+                batch(
+                    reshare(short_markup, "a" * 193 + markup),
+                    reshare(long_markup, "a" * 194 + markup),
+                    reshare(short_people, "a" * 199 + trailing),
+                    reshare(long_people, "a" * 200 + trailing),
+                )
+            )
+        self.assertEqual((prepared["accepted"], prepared["skipped"]), (2, 2))
+        with self.queue.connect() as db:
+            seen = {row["urn"]: row["reason"] for row in db.execute("SELECT urn, reason FROM seen_posts")}
+            jobs = {row["urn"] for row in db.execute("SELECT urn FROM jobs")}
+        self.assertEqual(
+            seen,
+            {short_markup: queue_module.SHORT_RESHARE_REASON, short_people: queue_module.SHORT_RESHARE_REASON},
+        )
+        self.assertEqual(jobs, {long_markup, long_people})
+
+    def test_a_requested_short_reshare_is_imported_and_cleared_from_seen_posts(self):
+        short = reshare(commentary="Short reshare")
+        self.assertEqual(self.queue.prepare(batch(short))["skipped"], 1)
+        self.queue.request(URN)
+        prepared = self.queue.prepare({"requested_ids": [URN], "response": batch(short)})
+        self.assertEqual((prepared["accepted"], prepared["duplicates"], prepared["skipped"]), (1, 0, 0))
+        self.assertEqual(self.queue.status()["requests"], [])
+        wp = FakeWordPress()
+        self.assertTrue(process_one(self.queue, wp, self.root))
+        self.assertIn(URN, wp.posts)
+        self.assertEqual(self.counts(), {"imported": 1})
+        with self.queue.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM seen_posts").fetchone()[0], 0)
+
+    def test_a_short_reshare_seen_again_after_its_import_is_a_duplicate(self):
+        short = reshare(commentary="Short reshare")
+        self.queue.request(URN)
+        self.queue.prepare({"requested_ids": [URN], "response": batch(short)})
+        wp = FakeWordPress()
+        self.assertTrue(process_one(self.queue, wp, self.root))
+        prepared = self.queue.prepare(batch(short))
+        self.assertEqual((prepared["accepted"], prepared["duplicates"], prepared["skipped"]), (0, 1, 0))
+        self.assertFalse(process_one(self.queue, wp, self.root))
+        self.assertEqual(len(wp.posts), 1)
+        self.assertEqual(self.counts(), {"imported": 1})
+        with self.queue.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM seen_posts").fetchone()[0], 0)
+
+    def test_a_long_reshare_seen_again_after_its_import_creates_nothing(self):
+        long = reshare(commentary="a" * 200)
+        self.queue.prepare(batch(long))
+        wp = FakeWordPress()
+        self.assertTrue(process_one(self.queue, wp, self.root))
+        wp.posts.clear()
+        prepared = self.queue.prepare(batch(long))
+        self.assertEqual((prepared["accepted"], prepared["duplicates"], prepared["skipped"]), (0, 1, 0))
+        self.assertFalse(process_one(self.queue, wp, self.root))
+        self.assertEqual(wp.posts, {})
+        self.assertEqual(self.counts(), {"imported": 1})
+        with self.queue.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM seen_posts").fetchone()[0], 0)
+
+    def test_reshares_from_another_author_or_not_public_are_still_skipped(self):
+        other = raw_post(
+            "urn:li:share:1000000000000000021",
+            commentary="a" * 200,
+            author=OTHER_ORG,
+            reshareContext={"parent": "urn:li:share:5"},
+        )
+        private = raw_post(
+            "urn:li:share:1000000000000000022",
+            commentary="a" * 200,
+            visibility="PRIVATE",
+            reshareContext={"parent": "urn:li:share:5"},
+        )
+        prepared = self.queue.prepare(batch(other, private))
+        self.assertEqual((prepared["accepted"], prepared["skipped"]), (0, 2))
+        with self.queue.connect() as db:
+            reasons = {row["urn"]: row["reason"] for row in db.execute("SELECT urn, reason FROM seen_posts")}
+        self.assertEqual(reasons[other["id"]], "post author is no longer the configured organization")
+        self.assertEqual(reasons[private["id"]], "post is no longer public and published")
 
     def test_malformed_image_result_is_rejected_without_losing_valid_updates(self):
         self.queue.prepare(batch(raw_post(images=(IMAGE,))))
@@ -702,7 +821,7 @@ class QueueTests(unittest.TestCase):
         self.assertIn("Rejected reasons:", text)
         self.assertIn("LinkedIn reported status 503", text)
         self.assertIn("Skipped reasons:", text)
-        self.assertIn("post became a reshare", text)
+        self.assertIn(queue_module.SHORT_RESHARE_REASON, text)
 
         with (
             patch.dict(os.environ, environment, clear=False),
@@ -712,19 +831,19 @@ class QueueTests(unittest.TestCase):
             main()
         self.assertEqual(json.loads(out.getvalue()), queue.report())
 
-    def test_reshare_or_missing_payload_fails_once_without_retrying(self):
+    def test_ineligible_or_missing_payload_fails_once_without_retrying(self):
         self.queue.prepare(batch(raw_post()))
         with self.queue.connect() as db:
             payload = json.loads(db.execute("SELECT payload FROM jobs").fetchone()[0])
-            payload["reshareContext"] = {"parent": "urn:li:share:5"}
+            payload["author"] = OTHER_ORG
             db.execute("UPDATE jobs SET payload=?", (json.dumps(payload),))
         with redirect_stdout(StringIO()) as log:
             self.assertTrue(process_one(self.queue, FakeWordPress(), self.root))
-        self.assertIn("post became a reshare", log.getvalue())
+        self.assertIn("post author is no longer the configured organization", log.getvalue())
         with self.queue.connect() as db:
             job = db.execute("SELECT state, attempts, error, retry_at FROM jobs").fetchone()
             self.assertEqual((job["state"], job["attempts"], job["retry_at"]), ("failed", 1, 0))
-            self.assertEqual(job["error"], "parse stored post: post became a reshare")
+            self.assertEqual(job["error"], "parse stored post: post author is no longer the configured organization")
 
         self.queue.retry(URN)
         with self.queue.connect() as db:

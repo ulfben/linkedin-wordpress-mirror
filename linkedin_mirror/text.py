@@ -8,6 +8,7 @@ LITTLE = re.compile(
     r"|\{hashtag\|\\?([#＃])\|((?:\\.|[^\\}])*)\}"
 )
 URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s<>\"']+", re.IGNORECASE)
+PARAGRAPH_BREAK = re.compile(r"\n(?:[^\S\n]*\n)+")
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,29 @@ def person_tag_list(tokens: list[str | Mention]) -> bool:
         and all(re.fullmatch(r"urn:li:person:[A-Za-z0-9_-]+", mention.urn) for mention in mentions)
         and all(not token.strip() for token in tokens if isinstance(token, str))
     )
+
+
+def split_commentary(
+    commentary: str, *, omit_trailing_people: bool = True
+) -> tuple[list[str], list[list[str | Mention]]]:
+    """Split commentary into paragraphs and little-format tokens.
+
+    With omit_trailing_people, drop trailing paragraphs that only tag people.
+    """
+    normalized = commentary.replace("\r\n", "\n").replace("\r", "\n")
+    paragraphs = [paragraph for paragraph in PARAGRAPH_BREAK.split(normalized) if paragraph.strip()]
+    tokens = [little_tokens(paragraph) for paragraph in paragraphs]
+    if omit_trailing_people:
+        while tokens and person_tag_list(tokens[-1]):
+            tokens.pop()
+            paragraphs.pop()
+    return paragraphs, tokens
+
+
+def visible_text(commentary: str) -> str:
+    """The text a reader sees, without trailing paragraphs that only tag people."""
+    paragraphs, _ = split_commentary(commentary, omit_trailing_people=True)
+    return "\n\n".join(parse_little(paragraph).strip() for paragraph in paragraphs).strip()
 
 
 def html_text(value: str) -> str:

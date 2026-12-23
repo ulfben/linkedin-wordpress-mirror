@@ -19,6 +19,7 @@ class Post:
     commentary: str
     published_at: datetime
     images: tuple[ImageRef, ...]
+    is_reshare: bool = False
 
     @property
     def slug(self) -> str:
@@ -27,13 +28,13 @@ class Post:
 
 
 def parse_post(raw: dict, organization: str) -> Post | None:
-    """Return a public original organization post, or skip a reshare/other author."""
+    """Return a public organization post or reshare, or skip another author."""
     if not isinstance(raw, dict):
         raise ValueError("LinkedIn post must be an object")
     urn = raw.get("id", "")
     if not isinstance(urn, str) or not POST_URN.fullmatch(urn):
         raise ValueError("Invalid LinkedIn post URN")
-    if raw.get("author") != organization or raw.get("reshareContext") is not None:
+    if raw.get("author") != organization:
         return None
     if raw.get("visibility") != "PUBLIC" or raw.get("lifecycleState") != "PUBLISHED":
         return None
@@ -79,7 +80,7 @@ def parse_post(raw: dict, organization: str) -> Post | None:
         date = datetime.fromtimestamp(published / 1000, tz=UTC)
     except (ValueError, OverflowError, OSError) as exc:
         raise ValueError("Invalid LinkedIn publication date") from exc
-    return Post(urn, commentary, date, tuple(images))
+    return Post(urn, commentary, date, tuple(images), raw.get("reshareContext") is not None)
 
 
 def skip_reason(raw: object, organization: str) -> str:
@@ -88,6 +89,4 @@ def skip_reason(raw: object, organization: str) -> str:
         return "stored LinkedIn post payload is empty"
     if raw.get("author") != organization:
         return "post author is no longer the configured organization"
-    if raw.get("reshareContext") is not None:
-        return "post became a reshare"
     return "post is no longer public and published"

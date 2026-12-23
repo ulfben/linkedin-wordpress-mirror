@@ -10,6 +10,7 @@ from linkedin_mirror.render import Attachment, embed_youtube_links, paragraph_bl
 from linkedin_mirror.text import parse_little
 
 ORG = "urn:li:organization:12345"
+OTHER_ORG = "urn:li:organization:54321"
 URN = "urn:li:share:1000000000000000000"
 IMAGE = "urn:li:image:ExampleA"
 
@@ -32,12 +33,21 @@ def raw_post(urn=URN, commentary="A post", images=(), **extra):
 
 
 class TransformTests(unittest.TestCase):
-    def test_extracts_supported_media_and_skips_reshares(self):
+    def test_extracts_supported_media_and_accepts_reshares(self):
         self.assertEqual(parse_post(raw_post(images=(IMAGE,)), ORG).images, (ImageRef(IMAGE, "First image"),))
         multi = parse_post(raw_post(images=(IMAGE, "urn:li:image:ExampleB", "urn:li:video:3")), ORG)
         self.assertEqual([image.urn for image in multi.images], [IMAGE, "urn:li:image:ExampleB"])
         self.assertEqual(parse_post(raw_post(images=("urn:li:video:3",)), ORG).images, ())
-        self.assertIsNone(parse_post({**raw_post(), "reshareContext": {"parent": "urn:li:share:5"}}, ORG))
+        self.assertFalse(parse_post(raw_post(), ORG).is_reshare)
+        reshare = parse_post({**raw_post(), "reshareContext": {"parent": "urn:li:share:5"}}, ORG)
+        self.assertTrue(reshare.is_reshare)
+        self.assertEqual(reshare.commentary, "A post")
+        self.assertIsNone(
+            parse_post({**raw_post(author=OTHER_ORG), "reshareContext": {"parent": "urn:li:share:5"}}, ORG)
+        )
+        self.assertIsNone(
+            parse_post({**raw_post(visibility="PRIVATE"), "reshareContext": {"parent": "urn:li:share:5"}}, ORG)
+        )
         self.assertEqual(parse_post(raw_post(), ORG).published_at, datetime.fromtimestamp(1669550430, UTC))
 
     def test_null_optional_media_fields_mean_no_images(self):

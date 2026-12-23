@@ -10,11 +10,14 @@ from urllib.parse import quote
 
 from .media import valid_download_url
 from .model import IMAGE_URN, Post, parse_post, skip_reason
+from .text import visible_text
 
 SCHEMA_VERSION = 5
 MAX_ATTEMPTS = 5
 RETRY_BASE = 60
 RETRY_CAP = 3600
+RESHARE_MIN_CHARS = 200
+SHORT_RESHARE_REASON = "reshare with under 200 characters of its own text"
 IMAGE_URL_MIN_LIFETIME = 30
 # LinkedIn's signed CDN URLs can stay valid for weeks; only reject absurd values.
 IMAGE_URL_MAX_LIFETIME = 365 * 24 * 60 * 60
@@ -406,19 +409,27 @@ class Queue:
         now = int(time.time())
         not_found = set(batch.not_found)
         inserted = 0
+        short_reshares = []
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             # Only the operator's own requests count here. Every scenario sends
             # requested_ids, so that list must never reopen a finished import.
             requested = {row["urn"] for row in db.execute("SELECT urn FROM requests").fetchall()}
             for post, raw in batch.posts:
-                if post.urn in requested:
-                    old = db.execute("SELECT state FROM jobs WHERE urn=?", (post.urn,)).fetchone()
-                    if old is not None and old["state"] == "imported":
-                        # A requested URN is being fetched again. Replace the old
-                        # imported job and its image manifest as one unit.
-                        db.execute("DELETE FROM images WHERE post_urn=?", (post.urn,))
-                        db.execute("DELETE FROM jobs WHERE urn=?", (post.urn,))
+                old = db.execute("SELECT state FROM jobs WHERE urn=?", (post.urn,)).fetchone()
+                if (
+                    post.is_reshare
+                    and len(visible_text(post.commentary)) < RESHARE_MIN_CHARS
+                    and post.urn not in requested
+                    and old is None
+                ):
+                    short_reshares.append({"id": post.urn, "reason": SHORT_RESHARE_REASON})
+                    continue
+                if post.urn in requested and old is not None and old["state"] == "imported":
+                    # A requested URN is being fetched again. Replace the old
+                    # imported job and its image manifest as one unit.
+                    db.execute("DELETE FROM images WHERE post_urn=?", (post.urn,))
+                    db.execute("DELETE FROM jobs WHERE urn=?", (post.urn,))
                 cursor = db.execute(
                     "INSERT OR IGNORE INTO jobs (urn,payload,published_ms,state) VALUES (?,?,?,?)",
                     (
@@ -450,10 +461,11 @@ class Queue:
                 now,
             )
             self._record_seen(db, "rejected", (row for row in batch.rejected if row["id"] not in not_found), now)
-            self._record_seen(db, "skipped", batch.skipped, now)
+            skipped = [*batch.skipped, *short_reshares]
+            self._record_seen(db, "skipped", skipped, now)
             for urn in requested.intersection(not_found):
                 db.execute("DELETE FROM requests WHERE urn=?", (urn,))
-            for entry in batch.skipped:
+            for entry in skipped:
                 if entry["id"] in requested:
                     db.execute("DELETE FROM requests WHERE urn=?", (entry["id"],))
             self._refresh(db, now)
@@ -478,8 +490,8 @@ class Queue:
         ]
         return {
             "accepted": inserted,
-            "duplicates": len(batch.posts) - inserted,
-            "skipped": len(batch.skipped),
+            "duplicates": len(batch.posts) - inserted - len(short_reshares),
+            "skipped": len(skipped),
             "rejected": batch.rejected,
             "not_found": batch.not_found,
             "image_batches": batches,

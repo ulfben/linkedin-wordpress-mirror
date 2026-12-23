@@ -11,9 +11,8 @@ from .text import (
     Mention,
     html_inline,
     html_url,
-    little_tokens,
     parse_little,
-    person_tag_list,
+    split_commentary,
 )
 
 PLAIN_PARAGRAPH = re.compile(r"<!-- wp:paragraph -->\n<p>(.*?)</p>\n<!-- /wp:paragraph -->", re.DOTALL)
@@ -160,13 +159,7 @@ def render_post(
 ) -> tuple[str, str, int | None]:
     if [image.urn for image in post.images] != [attachment.urn for attachment in attachments]:
         raise ValueError("Imported images are incomplete or out of order")
-    normalized = post.commentary.replace("\r\n", "\n").replace("\r", "\n")
-    paragraphs = [p for p in re.split(r"\n(?:[^\S\n]*\n)+", normalized) if p.strip()]
-    tokens = [little_tokens(paragraph) for paragraph in paragraphs]
-    if omit_trailing_people:
-        while tokens and person_tag_list(tokens[-1]):
-            tokens.pop()
-            paragraphs.pop()
+    paragraphs, tokens = split_commentary(post.commentary, omit_trailing_people=omit_trailing_people)
     resolver = resolver or link_resolver()
     blocks = []
     for paragraph in tokens:
