@@ -97,16 +97,31 @@ the image URNs it is waiting for; and list every failed or blocked job with
 its URN, attempt count and error under `failed` and `blocked`. Posts LinkedIn
 rejected are under `rejected`, with their URN, the reason and how many times
 they were seen. Posts that stopped being eligible for the mirror — because
-they became a reshare, changed author or are no longer public — are recorded
-in the same table as `skipped`, with a reason, so a later report can account
-for them. Open `fetch` requests are under `requests`, each with its URN and
-the time it was requested in ISO 8601 UTC.
+they changed author or are no longer public — are recorded in the same table
+as `skipped`, with a reason, so a later report can account for them. Reshares
+with under 200 characters of their own text are recorded there as skipped too;
+longer reshares are imported. Open `fetch` requests are under `requests`, each
+with its URN and the time it was requested in ISO 8601 UTC.
 `sudo linkedin-wordpress-mirror report` counts every post the mirror has seen
-by what became of it, and groups the rejected and skipped reasons; add `--json`
-for machine-readable output.
+by what became of it, groups the rejected and skipped reasons, and lists
+skipped reshares; add `--json` for machine-readable output.
 
 `report` only knows skipped posts seen since `skipped` was first recorded
-(schema version 4). Reshares from earlier runs are missing from its total.
+(schema version 4). Posts skipped before that are missing from its total.
+
+### Reshares
+
+A reshare is imported when the organisation's own text has at least 200
+characters, counting what a reader sees after resolving LinkedIn markup and
+leaving out trailing paragraphs that only tag people (whatever
+`OMIT_TRAILING_PERSON_TAGS` says). Shorter reshares are recorded as skipped
+and do not create a WordPress post. An imported reshare is saved like any
+other import, but its title starts with `Reshare: ` and its first block is a
+note to remove that prefix before publishing. LinkedIn sends the
+organisation's own text but not the shared post's text or images, so those
+are not imported. `report` lists skipped reshares newest first, with the
+command to import one; use `sudo linkedin-wordpress-mirror fetch <urn>` to
+request a skipped reshare regardless of its length.
 
 To put a failed or blocked job back in the queue:
 

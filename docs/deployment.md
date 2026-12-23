@@ -515,8 +515,9 @@ separate code change.
    `sudo linkedin-wordpress-mirror status` prints the same counts locally.
    `sudo linkedin-wordpress-mirror report` counts every post the mirror has
    seen, grouped by what became of it, and lists why posts were rejected or
-   skipped; add `--json` for machine-readable output. Use it to see how much
-   of the back catalogue is still missing before you schedule the scenarios.
+   skipped, plus skipped reshares and how to fetch one; add `--json` for
+   machine-readable output. Use it to see how much of the back catalogue is
+   still missing before you schedule the scenarios.
 5. Open the new post under **Posts → Pending** in WordPress. Check its title,
    publication date, text, links, image order and featured image against the
    original post.
@@ -537,8 +538,10 @@ few times and check:
 
 - **Different kinds of posts:** a text-only post, a post with one image and a
   post with several images each become one post under **Posts → Pending**, with
-  the right title, date, text, links, image order and featured image. Reshares
-  are skipped.
+  the right title, date, text, links, image order and featured image. A reshare
+  with 200 characters or more of its own text is imported too, starting with
+  `Reshare: ` and a note to the editor; shorter reshares are skipped and appear
+  in `report`. See [Reshares](configuration.md#reshares).
 - **Running again is safe:** running the scenario again creates no new
   posts and no duplicate images.
 - **Recovery:** running the recovery scenario when nothing is waiting does

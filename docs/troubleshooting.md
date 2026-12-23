@@ -27,10 +27,10 @@ with `fetch` is recorded there so you can see that it is gone.
 To see how complete the archive is rather than what is waiting right now, run
 `sudo linkedin-wordpress-mirror report`. It counts every post the mirror has seen
 — imported, waiting, failed, blocked, rejected or skipped — and lists the
-rejection and skip reasons with their counts. Add `--json` for
-machine-readable output. A routine 404 is not counted: nothing says the post
-still exists. A requested post that LinkedIn reports as missing is counted,
-because you asked and the outcome matters.
+rejection and skip reasons with their counts, plus skipped reshares and how to
+fetch one. Add `--json` for machine-readable output. A routine 404 is not
+counted: nothing says the post still exists. A requested post that LinkedIn
+reports as missing is counted, because you asked and the outcome matters.
 
 ## The bridge returns 401 Unauthorized
 
@@ -105,8 +105,7 @@ job yet.
   ```
 
   A job left in `processing` after a crashed worker returns to `pending` on
-  the next worker start. A stored post that is no longer an original public
-  post from the configured organisation (it became a reshare, lost its
+  the next worker start. A stored post that is no longer eligible (it lost its
   author or is no longer public) fails immediately instead of being retried.
 
 If the worker exits at once, check `worker.lock` in the state directory and

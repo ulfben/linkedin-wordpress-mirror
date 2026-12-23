@@ -95,6 +95,10 @@ makes these rules matter more:
 - [x] **Imports wait for review.** Finished imports become Pending Review
       posts, so bulk publishing keeps their original dates.
       [#65](https://github.com/ulfben/linkedin-wordpress-mirror/pull/65)
+- [x] **Import reshares that say something.** Accept reshares with 200
+      characters or more of their own text, marked for review, and list the
+      rest so one can be fetched.
+      [#68](https://github.com/ulfben/linkedin-wordpress-mirror/pull/68)
 - [ ] **A trial on our own site.** The version to be released first imports
       real posts there for several nights.
 - [ ] **A tagged release.** A changelog, and install and upgrade instructions
